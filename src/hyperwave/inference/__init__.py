@@ -1,7 +1,11 @@
 """Inference helpers for HyperWave."""
 
 from .convergence import WaveletConvergenceStopping
-from .sampling import DataInference, LVKinference
+
+try:
+    from .sampling import DataInference, LVKinference
+except ImportError:
+    DataInference = LVKinference = None
 
 # Optional submodules — re-exported only if their source files are present.
 # (wavelet_proposals, fastjumps, flow_proposals, wavelet_priors are pending upload.)

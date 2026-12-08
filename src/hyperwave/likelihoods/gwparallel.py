@@ -7,6 +7,7 @@ from joblib import Parallel, delayed
 
 from ..backends import gpu_backend_available
 from .base import BaseLikelihood
+from .time_marg import ZoomFFTTimeMarginalizer
 
 
 class GWLikelihoods(BaseLikelihood):
@@ -36,6 +37,11 @@ class GWLikelihoods(BaseLikelihood):
         cal_minimum_frequency=None,
         cal_maximum_frequency=None,
         shape_per_detector=False,
+        time_marginalization=False,
+        time_bounds=None,
+        time_prior=None,
+        time_reference=None,
+        time_fs=32768.0,
     ):
         """
         Parameters
@@ -51,6 +57,31 @@ class GWLikelihoods(BaseLikelihood):
             ``*_calsample`` variants raise ``NotImplementedError`` when this is
             set. The added parameter count is
             ``2 * nsegs * n_ifo`` instead of ``2 * nsegs``.
+        time_marginalization : bool, default False
+            If True, :meth:`gaussian` and :meth:`whittle_level` automatically
+            dispatch to :meth:`gaussian_timemarg` and :meth:`whittle_timemarg`
+            using a batched Bluestein ZoomFFT over ``time_bounds`` /
+            ``time_prior``. Requires ``geocent_time`` to be excluded from
+            ``template.parameters``. Not supported on the nonlinear hyperbolic
+            paths (which raise ``NotImplementedError`` when enabled).
+        time_bounds : tuple of (float, float), optional
+            Coalescence-time prior interval ``(t_min, t_max)`` in GPS seconds.
+            Setting ``time_bounds`` (or ``time_prior``) precomputes the ZoomFFT
+            plan so :meth:`gaussian_timemarg`, :meth:`whittle_timemarg`, and
+            :meth:`sample_geocent_time` can be called even when
+            ``time_marginalization=False``.
+        time_prior : object, optional
+            Optional prior object (e.g. a ``bilby.core.prior.Prior``) providing
+            ``minimum``, ``maximum``, and ``ln_prob(t)`` for non-uniform time
+            marginalization. If ``time_bounds`` is omitted, bounds are taken
+            from ``(time_prior.minimum, time_prior.maximum)``.
+        time_reference : float, optional
+            Reference GPS ``geocent_time`` at which ``template`` evaluates
+            waveforms. Defaults to ``template.static_parameters['geocent_time']``
+            when present, else the template's ``trigger_time``.
+        time_fs : float, default 32768.0
+            Target fine time-grid sampling rate in Hz for ZoomFFT quadrature
+            (cell width ``dt <= 1 / time_fs``).
         """
         self._init_backend(gpu=gpu)
 
@@ -147,6 +178,77 @@ class GWLikelihoods(BaseLikelihood):
                 gpu=self._use_gpu,
             )
             self._caldims = self._nchannels * 2 * int(cal_n_nodes)
+
+        # Optional batched ZoomFFT time marginalization (CPU NumPy + GPU CuPy).
+        self._time_marginalization = bool(time_marginalization)
+        self._time_marg = None
+        if time_prior is not None and time_bounds is None:
+            time_bounds = (float(time_prior.minimum), float(time_prior.maximum))
+        if self._time_marginalization and time_bounds is None:
+            raise ValueError(
+                "time_marginalization=True requires `time_bounds=(t_min, t_max)` "
+                "or a `time_prior` with `.minimum` and `.maximum`."
+            )
+        if time_bounds is not None:
+            if time_reference is None:
+                time_reference = self._infer_time_reference(self._template)
+            log_prior_fn = None if time_prior is None else time_prior.ln_prob
+            self._time_marg = ZoomFFTTimeMarginalizer(
+                f=self._f,
+                time_bounds=time_bounds,
+                time_reference=time_reference,
+                backend=self._backend,
+                time_fs=time_fs,
+                log_prior_fn=log_prior_fn,
+            )
+            if self._time_marginalization and "geocent_time" in self._template.parameters:
+                raise ValueError(
+                    "Remove 'geocent_time' from template.parameters when "
+                    "time_marginalization=True (fix it in static_parameters or "
+                    "rely on template.trigger_time as time_reference)."
+                )
+
+    @staticmethod
+    def _infer_time_reference(template) -> float:
+        """Infer the reference GPS ``geocent_time`` used by ``template``."""
+        static = getattr(template, "static_parameters", None) or {}
+        if "geocent_time" in static:
+            return float(static["geocent_time"])
+        low = getattr(template, "template", template)
+        low_static = getattr(low, "static_parameters", None) or {}
+        if "geocent_time" in low_static:
+            return float(low_static["geocent_time"])
+        trig = getattr(low, "trigger_time", getattr(template, "trigger_time", None))
+        if trig is not None:
+            return float(trig)
+        raise ValueError(
+            "Could not infer `time_reference` from template; "
+            "pass `time_reference=<gps>` explicitly."
+        )
+
+    def _require_time_marg(self, name: str) -> None:
+        if self._time_marg is None:
+            raise RuntimeError(
+                f"{name} requires `time_bounds=(t_min, t_max)` or `time_prior` "
+                "passed to GWLikelihoods(...)."
+            )
+        if "geocent_time" in self._template.parameters:
+            raise ValueError(
+                f"{name} cannot be used while 'geocent_time' is in "
+                "template.parameters; remove it from sampled parameters so "
+                "templates are evaluated at the fixed time_reference."
+            )
+
+    def _signals_batch(self, p):
+        """Return projected waveforms of shape ``(N, n_ifo, n_freq)`` on active backend."""
+        p = self._ensure_2d(p)
+        if self._batched_template:
+            return self._backend.asarray(self._template.make_injections_to_ifo_batch(p))
+        signals = []
+        for walker in range(p.shape[0]):
+            sig = self._template.make_injections_to_ifo(np.asarray(p[walker, :]))
+            signals.append(np.stack([sig[ch] for ch in self.ifos], axis=0))
+        return self._backend.asarray(np.stack(signals, axis=0))
 
     def _alpha_columns(self, theta):
         """Slice α from ``theta``.
@@ -252,6 +354,8 @@ class GWLikelihoods(BaseLikelihood):
         return self._backend.asarray(residuals)
 
     def gaussian(self, theta):
+        if self._time_marginalization:
+            return self.gaussian_timemarg(theta)
         theta = self._ensure_2d(theta)
         likelihood = -0.5 * self.xp.sum(self._get_yy(p=theta), axis=-1).real
         likelihood = np.nan_to_num(
@@ -262,6 +366,126 @@ class GWLikelihoods(BaseLikelihood):
             neginf=self._inf,
         )
         return likelihood.squeeze()
+
+    def gaussian_timemarg(self, theta):
+        """Gaussian log-likelihood analytically marginalized over ``geocent_time``.
+
+        Uses a batched Bluestein ZoomFFT on the active backend (NumPy or CuPy)
+        with exact midpoint quadrature across ``time_bounds`` at ``time_fs``.
+        """
+        self._require_time_marg("gaussian_timemarg")
+        theta = self._ensure_2d(theta)
+        signal = self._signals_batch(theta[:, : self._wfdims])  # (N, n_ifo, n_freq)
+        four_df = 4.0 * self.df
+        g = four_df * self.xp.sum(
+            (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :], axis=1
+        )  # (N, n_freq)
+        hh = four_df * self.xp.sum(
+            (signal.conj() * signal).real / self.psd[None, :, :], axis=(1, 2)
+        )  # (N,)
+        const = self.xp.sum(self.yy_noise) - 0.5 * hh
+        logl = const + self._time_marg.log_marginal_factor(g)
+        return self._finish(logl)
+
+    def whittle_timemarg(self, theta):
+        """Per-segment Whittle log-likelihood marginalized over ``geocent_time``.
+
+        Because the Whittle residual is linear in the frequency-bin cross term
+        within each segment, weighting ``g_k`` by ``1 / level_s`` before the
+        batched Bluestein ZoomFFT gives exact time marginalization at the cost
+        of a single FFT pass.
+        """
+        self._require_time_marg("whittle_timemarg")
+        theta = self._ensure_2d(theta)
+        signal = self._signals_batch(theta[:, : self._wfdims])  # (N, n_ifo, n_freq)
+        four_df = 4.0 * self.df
+        dd = four_df * self.xp.sum(
+            (self.data.conj() * self.data).real / self.psd, axis=0
+        )  # (n_freq,)
+        hh = four_df * self.xp.sum(
+            (signal.conj() * signal).real / self.psd[None, :, :], axis=1
+        )  # (N, n_freq)
+        g = four_df * self.xp.sum(
+            (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :], axis=1
+        )  # (N, n_freq)
+
+        g_weighted = self.xp.zeros_like(g)
+        const = self.xp.zeros(theta.shape[0], dtype=float)
+        for i, si in enumerate(self._segi):
+            level = self._backend.asarray(10.0 ** theta[:, self._wfdims + i])[:, None]
+            w_const = 0.0 if self.whiten is None else 2.0 * self.logwhiten[si]
+            const = const + self.xp.sum(
+                -0.5 * (dd[None, si] + hh[:, si]) / level
+                - self._nchannels * self.xp.log(level)
+                + w_const,
+                axis=-1,
+            ).real
+            g_weighted[:, si] = g[:, si] / level
+        logl = const + self._time_marg.log_marginal_factor(g_weighted)
+        return self._finish(logl)
+
+    def sample_geocent_time(
+        self,
+        theta,
+        kind: str = "gaussian",
+        n_draws: int = 1,
+        jitter: bool = True,
+        rng=None,
+        batch_size: int = 256,
+    ):
+        """Reconstruct conditional ``geocent_time`` draws ``p(t_c | theta, d)``.
+
+        Parameters
+        ----------
+        theta : array_like, shape ``(N, ndim)`` or ``(ndim,)``
+            Posterior samples produced with time marginalization enabled.
+        kind : {'gaussian', 'whittle'}, default 'gaussian'
+            Likelihood family used during sampling.
+        n_draws : int, default 1
+            Number of conditional ``geocent_time`` draws per sample.
+        jitter : bool, default True
+            Add uniform sub-cell jitter ``U(-dt/2, +dt/2)`` strictly inside
+            ``time_bounds``.
+        rng : numpy.random.Generator or int, optional
+            Random generator or seed.
+        batch_size : int, default 256
+            Chunk size over ``theta`` rows to bound memory usage.
+
+        Returns
+        -------
+        numpy.ndarray
+            GPS ``geocent_time`` draws of shape ``(N,)`` (or ``(N, n_draws)``
+            when ``n_draws > 1``; squeezed for a single 1-D input ``theta``).
+        """
+        self._require_time_marg("sample_geocent_time")
+        if kind not in ("gaussian", "whittle"):
+            raise ValueError(f"Unsupported kind {kind!r}; expected 'gaussian' or 'whittle'.")
+        theta_arr = np.asarray(theta)
+        was_1d = theta_arr.ndim == 1
+        theta2 = self._ensure_2d(theta_arr)
+        gen = rng if isinstance(rng, np.random.Generator) else np.random.default_rng(rng)
+
+        four_df = 4.0 * self.df
+        n_rows = theta2.shape[0]
+        chunks = []
+        for start in range(0, n_rows, int(batch_size)):
+            stop = min(start + int(batch_size), n_rows)
+            th = theta2[start:stop]
+            signal = self._signals_batch(th[:, : self._wfdims])
+            g = four_df * self.xp.sum(
+                (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :], axis=1
+            )
+            if kind == "whittle":
+                g_w = self.xp.zeros_like(g)
+                for i, si in enumerate(self._segi):
+                    level = self._backend.asarray(10.0 ** th[:, self._wfdims + i])[:, None]
+                    g_w[:, si] = g[:, si] / level
+                g = g_w
+            chunks.append(
+                self._time_marg.sample_times(g, n_draws=n_draws, jitter=jitter, rng=gen)
+            )
+        out = np.concatenate(chunks, axis=0)
+        return out[0] if was_1d else out
 
     def gaussian_calmarg(self, theta):
         """Gaussian log-likelihood marginalized over detector calibration.
@@ -282,6 +506,10 @@ class GWLikelihoods(BaseLikelihood):
         With a degenerate (zero-uncertainty) bank this reduces exactly to
         :meth:`gaussian`.
         """
+        if self._time_marginalization:
+            raise NotImplementedError(
+                "gaussian_calmarg is not yet implemented with time_marginalization=True."
+            )
         if self._cal_draws is None:
             raise RuntimeError(
                 "gaussian_calmarg requires a calibration_bank passed to "
@@ -325,6 +553,10 @@ class GWLikelihoods(BaseLikelihood):
     # with an online logsumexp so memory stays bounded at ``(N, chunk, n_freq)``.
 
     def _require_bank(self, name):
+        if self._time_marginalization:
+            raise NotImplementedError(
+                f"{name} is not yet implemented with time_marginalization=True."
+            )
         if self._cal_draws is None:
             raise RuntimeError(
                 f"{name} requires a calibration_bank passed to GWLikelihoods(...). "
@@ -601,6 +833,10 @@ class GWLikelihoods(BaseLikelihood):
     # With all nodes at zero (C == 1) this reduces exactly to the base method.
 
     def _require_spline(self, name):
+        if self._time_marginalization:
+            raise NotImplementedError(
+                f"{name} is not yet implemented with time_marginalization=True."
+            )
         if self._cal_spline is None:
             raise RuntimeError(
                 f"{name} requires cal_n_nodes to be set on GWLikelihoods(...). "
@@ -672,6 +908,8 @@ class GWLikelihoods(BaseLikelihood):
         return self._finish(self._hyperbolic_kernel(phys, yy[:, None, :], classic=True)[:, 0])
 
     def whittle_level(self, theta):
+        if self._time_marginalization:
+            return self.whittle_timemarg(theta)
         theta = self._ensure_2d(theta)
         self.yy = self._get_yy(p=theta[:, : self._wfdims])
 
@@ -735,6 +973,12 @@ class GWLikelihoods(BaseLikelihood):
         return self._prepare_outputs(likelihood).squeeze()
 
     def hyperbolic(self, theta):
+        if self._time_marginalization:
+            raise NotImplementedError(
+                "ZoomFFT time marginalization is not supported for hyperbolic "
+                "likelihoods (the per-bin square root is nonlinear in frequency). "
+                "Sample geocent_time explicitly instead."
+            )
         if self._shape_per_detector:
             return self._hyperbolic_per_detector(theta, classic=False)
         theta = self._ensure_2d(theta)
@@ -766,6 +1010,12 @@ class GWLikelihoods(BaseLikelihood):
         return self._prepare_outputs(likelihood).squeeze()
 
     def hyperbolic_classic(self, theta):
+        if self._time_marginalization:
+            raise NotImplementedError(
+                "ZoomFFT time marginalization is not supported for hyperbolic "
+                "likelihoods (the per-bin square root is nonlinear in frequency). "
+                "Sample geocent_time explicitly instead."
+            )
         if self._shape_per_detector:
             return self._hyperbolic_per_detector(theta, classic=True)
         theta = self._ensure_2d(theta)
