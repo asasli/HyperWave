@@ -513,6 +513,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#time-domain-lisa-pe-lisatools-tdgwlikelihoods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Time-domain LISA PE (lisatools + TDGWLikelihoods)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#custom-generators" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -656,6 +667,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#time-domain-lisa-pe-lisatools-tdgwlikelihoods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Time-domain LISA PE (lisatools + TDGWLikelihoods)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#custom-generators" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -702,10 +724,13 @@
 any TDI waveform generator to the standard likelihood stack:</p>
 <div class="highlight"><pre><span></span><code>generator (bbhx / GBGPU)  →  LISAAETTemplate  →  build_lisa_aet_likelihood  →  sampler
 </code></pre></div>
-<p>The bridge accepts raw NumPy arrays or lisatools containers
-(<code>AnalysisContainer</code> / <code>DataResidualArray</code>; imported lazily), and exposes the
-<strong>vectorized</strong> path: pass <code>batch_signal_model</code> and the whole walker population
-is generated in one bbhx/GBGPU call per likelihood evaluation.</p>
+<p>The bridge imports <code>lisaanalysistools</code> (<code>lisatools</code>) <strong>eagerly</strong> at module
+load (<code>AnalysisContainer</code>, <code>DataResidualArray</code>, <code>AE1SensitivityMatrix</code>,
+<code>AET1SensitivityMatrix</code>, <code>SensitivityMatrix</code>) and exposes both frequency-domain
+and time-domain vectorized paths: pass <code>batch_signal_model</code> and the whole
+walker population is generated in one generator call per likelihood evaluation.
+<code>hyperwave.detectors.lisa</code> is loaded when imported explicitly (so LVK-only
+environments without <code>lisaanalysistools</code> still import <code>hyperwave</code> cleanly).</p>
 <h2 id="massive-black-hole-binaries-smbhb-bbhx">Massive black-hole binaries (SMBHB, bbhx)</h2>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>examples/lisa/smbhb_bbhx_pe.py<span class="w"> </span>--sampler<span class="w"> </span>both<span class="w"> </span>--quick<span class="w">   </span><span class="c1"># eryn + pocomc timing</span>
 python<span class="w"> </span>examples/lisa/smbhb_bbhx_pe.py<span class="w"> </span>--sampler<span class="w"> </span>eryn<span class="w"> </span>--steps<span class="w"> </span><span class="m">40000</span>
@@ -730,6 +755,42 @@ packages, ~15 min) is in <code>ENVIRONMENT.md</code> at the repository root.</p>
 <p><code>gbgpu</code> 1.1.3 from PyPI works where the CPU has AVX-512 (Intel Skylake) or via
 its CUDA path; its modern (<code>master</code>) API requires a migration tracked in
 <code>TODO.md</code>.</p>
+<h2 id="time-domain-lisa-pe-lisatools-tdgwlikelihoods">Time-domain LISA PE (<code>lisatools</code> + <code>TDGWLikelihoods</code>)</h2>
+<p>For localized LISA glitches, data gaps, or native time-domain waveform models
+(EMRIs, bursts, TD TDI responses), the same <code>lisatools</code> containers feed
+directly into HyperWave's time-domain AR(<span class="arithmatex">\(p\)</span>)-whitened Gaussian and
+block-hyperbolic likelihoods:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">hyperwave.detectors.lisa</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">AE1SensitivityMatrix</span><span class="p">,</span>
+    <span class="n">AnalysisContainer</span><span class="p">,</span>
+    <span class="n">DataResidualArray</span><span class="p">,</span>
+    <span class="n">LISAAETTDTemplate</span><span class="p">,</span>
+    <span class="n">build_lisa_aet_td_likelihood</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">data_res</span> <span class="o">=</span> <span class="n">DataResidualArray</span><span class="p">(</span><span class="n">tdi_ae_td</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">15.0</span><span class="p">)</span>
+<span class="n">sens</span> <span class="o">=</span> <span class="n">AE1SensitivityMatrix</span><span class="p">(</span><span class="n">f_pos</span><span class="p">)</span>
+<span class="n">container</span> <span class="o">=</span> <span class="n">AnalysisContainer</span><span class="p">(</span><span class="n">data_res</span><span class="p">,</span> <span class="n">sens</span><span class="p">)</span>
+
+<span class="n">template</span> <span class="o">=</span> <span class="n">LISAAETTDTemplate</span><span class="p">(</span>
+    <span class="n">parameters</span><span class="o">=</span><span class="p">[</span><span class="o">...</span><span class="p">],</span>
+    <span class="n">signal_model</span><span class="o">=</span><span class="n">my_td_generator</span><span class="p">,</span>
+    <span class="n">batch_signal_model</span><span class="o">=</span><span class="n">my_td_batch_generator</span><span class="p">,</span>
+    <span class="n">dt</span><span class="o">=</span><span class="mf">15.0</span><span class="p">,</span>
+    <span class="n">n_samples</span><span class="o">=</span><span class="n">tdi_ae_td</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span>
+    <span class="n">channels</span><span class="o">=</span><span class="p">(</span><span class="s2">"A"</span><span class="p">,</span> <span class="s2">"E"</span><span class="p">),</span>
+<span class="p">)</span>
+<span class="n">like</span> <span class="o">=</span> <span class="n">build_lisa_aet_td_likelihood</span><span class="p">(</span>
+    <span class="n">data_td</span><span class="o">=</span><span class="n">container</span><span class="p">,</span>
+    <span class="n">template</span><span class="o">=</span><span class="n">template</span><span class="p">,</span>
+    <span class="n">order</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span>
+    <span class="n">block_size</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
+    <span class="n">shape_per_detector</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>An existing frequency-domain <code>LISAAETTemplate</code> (e.g. <code>bbhx</code> or <code>gbgpu</code>) can also
+be wrapped via <code>LISAAETTDTemplate.from_fd_template(fd_template, freqs, dt, n_samples)</code>.
+See <code>examples/lisa/lisa_td_pe.py</code> for a full runnable example.</p>
 <h2 id="custom-generators">Custom generators</h2>
 <p>Any callable returning <code>(nchannels, nfreq)</code> — or <code>(N, nchannels, nfreq)</code> for
 the batched path — plugs in directly:</p>

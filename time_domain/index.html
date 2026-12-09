@@ -854,9 +854,13 @@ distance posterior reconstruction.</p>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"TD Gaussian:"</span><span class="p">,</span> <span class="n">like</span><span class="o">.</span><span class="n">gaussian</span><span class="p">(</span><span class="n">theta</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"TD Hyperbolic (ML fixed):"</span><span class="p">,</span> <span class="n">like</span><span class="o">.</span><span class="n">hyperbolic_fixed</span><span class="p">(</span><span class="n">theta</span><span class="p">))</span>
 </code></pre></div>
-<p>See <code>examples/pe_time_domain/bbh_td_pe.py</code> for a full runnable PE script with
-<code>eryn</code>, <code>pocomc</code>, or <code>dynesty</code>, optional L1 blip glitch injection, distance
-marginalization, and FFT-free time-domain waveform reconstruction.</p>
+<p>See <code>examples/pe_time_domain/bbh_td_pe.py</code> for a full runnable LVK PE script
+with <code>eryn</code>, <code>pocomc</code>, or <code>dynesty</code>, optional L1 blip glitch injection,
+distance marginalization, and FFT-free time-domain waveform reconstruction.
+For LISA A/E(/T) time-domain PE with eager <code>lisaanalysistools</code> containers
+(<code>DataResidualArray</code>, <code>AE1SensitivityMatrix</code>, <code>AnalysisContainer</code>), see
+<code>build_lisa_aet_td_likelihood</code> in <a href="../lisa/">LISA</a> and
+<code>examples/lisa/lisa_td_pe.py</code>.</p>
 
 
 
