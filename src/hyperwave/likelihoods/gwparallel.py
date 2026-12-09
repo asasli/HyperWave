@@ -46,6 +46,7 @@ class GWLikelihoods(BaseLikelihood):
         hyperbolic_time_k_peak=256,
         hyperbolic_time_k_bg=64,
         hyperbolic_time_chunk=256,
+        include_norm=False,
     ):
         """
         Parameters
@@ -124,6 +125,8 @@ class GWLikelihoods(BaseLikelihood):
         self._d = 2 * self._nchannels
         self._lam = (self._d + 1) / 2
         self._C0 = ((1 - self._d) / 2) * np.log(2.0 * np.pi)
+        self._include_norm = bool(include_norm)
+        self._gauss_norm = self.gaussian_log_norm if self._include_norm else 0.0
 
         self._ddims = bool(ddims)
         self._nsegs = int(nsegs)
@@ -238,6 +241,20 @@ class GWLikelihoods(BaseLikelihood):
                     "time_marginalization=True (fix it in static_parameters or "
                     "rely on template.trigger_time as time_reference)."
                 )
+
+    @property
+    def gaussian_log_norm(self) -> float:
+        """Exact whitened Gaussian log-normalization ``-n_freq * n_ifo * ln(2 pi)``.
+
+        Adding this constant places :meth:`gaussian`, :meth:`gaussian_timemarg`,
+        :meth:`whittle_level`, :meth:`whittle_timemarg`, and their calibration
+        variants on the exact same normalized density scale as the hyperbolic
+        likelihoods (whose Gaussian limit ``alpha = delta -> inf`` approaches
+        ``-n_freq * n_ifo * ln(2 pi) - 0.5 * sum(yy)``). Pass
+        ``include_norm=True`` at construction to enable direct Bayes-factor
+        comparison ``ln B_(Hyp/Gauss) = ln Z_Hyp - ln Z_Gauss``.
+        """
+        return float(-self._f.size * self._nchannels * np.log(2.0 * np.pi))
 
     @staticmethod
     def _infer_time_reference(template) -> float:
@@ -396,7 +413,7 @@ class GWLikelihoods(BaseLikelihood):
         if self._time_marginalization:
             return self.gaussian_timemarg(theta)
         theta = self._ensure_2d(theta)
-        likelihood = -0.5 * self.xp.sum(self._get_yy(p=theta), axis=-1).real
+        likelihood = -0.5 * self.xp.sum(self._get_yy(p=theta), axis=-1).real + self._gauss_norm
         likelihood = np.nan_to_num(
             self._prepare_outputs(likelihood),
             copy=True,
@@ -422,7 +439,7 @@ class GWLikelihoods(BaseLikelihood):
         hh = four_df * self.xp.sum(
             (signal.conj() * signal).real / self.psd[None, :, :], axis=(1, 2)
         )  # (N,)
-        const = self.xp.sum(self.yy_noise) - 0.5 * hh
+        const = self.xp.sum(self.yy_noise) - 0.5 * hh + self._gauss_norm
         logl = const + self._time_marg.log_marginal_factor(g)
         return self._finish(logl)
 
@@ -460,7 +477,7 @@ class GWLikelihoods(BaseLikelihood):
                 axis=-1,
             ).real
             g_weighted[:, si] = g[:, si] / level
-        logl = const + self._time_marg.log_marginal_factor(g_weighted)
+        logl = const + self._gauss_norm + self._time_marg.log_marginal_factor(g_weighted)
         return self._finish(logl)
 
     def _hyperbolic_timemarg_inputs(self, theta, classic: bool):
@@ -675,7 +692,7 @@ class GWLikelihoods(BaseLikelihood):
         # Inner products contracted against every calibration curve at once.
         dh_arr = self.xp.einsum("nif,ikf->nk", dh, self._cal_draws)      # (N, n_curves)
         hh_arr = self.xp.einsum("nif,ikf->nk", hh, self._cal_abs2)       # (N, n_curves)
-        const = self.xp.sum(self.yy_noise)  # scalar  -1/2 <d,d>
+        const = self.xp.sum(self.yy_noise) + self._gauss_norm  # scalar  -1/2 <d,d> (+ norm)
         logl_k = const + dh_arr.real - 0.5 * hh_arr
         logl = self._logsumexp(logl_k, axis=1) - np.log(self._n_curves)
         logl = np.nan_to_num(
@@ -762,7 +779,7 @@ class GWLikelihoods(BaseLikelihood):
                 -0.5 * yy[:, :, si] / level - self._nchannels * self.xp.log(level) + const,
                 axis=-1,
             ).real
-        return ll
+        return ll + self._gauss_norm
 
     def _hyperbolic_kernel(self, theta, yy, classic=False):
         """Per-segment hyperbolic log-likelihood for ``yy`` of shape ``(N, K, n_freq)``."""
@@ -1030,7 +1047,7 @@ class GWLikelihoods(BaseLikelihood):
         """Gaussian log-likelihood with sampled calibration nodes (Method A)."""
         self._require_spline("gaussian_calsample")
         _, yy = self._calsample_yy(self._ensure_2d(theta))
-        return self._finish(-0.5 * self.xp.sum(yy, axis=-1))
+        return self._finish(-0.5 * self.xp.sum(yy, axis=-1) + self._gauss_norm)
 
     def whittle_calsample(self, theta):
         """Per-segment whittle log-likelihood with sampled calibration nodes."""
@@ -1066,7 +1083,7 @@ class GWLikelihoods(BaseLikelihood):
             ).real
 
         likelihood = np.nan_to_num(
-            self._prepare_outputs(self.xp.sum(likelihood, axis=-1)),
+            self._prepare_outputs(self.xp.sum(likelihood, axis=-1) + self._gauss_norm),
             copy=True,
             nan=self._inf,
             posinf=self._inf,

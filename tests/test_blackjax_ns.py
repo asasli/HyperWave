@@ -404,3 +404,80 @@ def test_blackjax_ns_gpu_ripple_timemarg_end_to_end(tmp_path):
     assert res_hyp.samples.shape == (1000, 6)
     assert np.isfinite(res_hyp.log_evidence) and res_hyp.log_evidence_err > 0.0
     assert abs(res_hyp.median()["chirp_mass"] - 28.1) < 0.25
+
+
+def test_include_norm_matches_hyperbolic_gaussian_limit():
+    """GWLikelihoods(include_norm=True) matches hyperbolic_classic in the alpha=delta->inf limit."""
+    from hyperwave.likelihoods import GWLikelihoods
+
+    rng = np.random.default_rng(99)
+    n_freq, n_ifo = 256, 2
+    f = np.linspace(20.0, 276.0, n_freq)
+    psd = np.full((n_ifo, n_freq), 1.0, dtype=float)
+    sig = (rng.normal(0.0, 0.3, (n_ifo, n_freq)) + 1j * rng.normal(0.0, 0.3, (n_ifo, n_freq)))
+    data = sig + (rng.normal(0.0, 0.5, (n_ifo, n_freq)) + 1j * rng.normal(0.0, 0.5, (n_ifo, n_freq)))
+
+    class _StubTemplate:
+        parameters = ["x"]
+        static_parameters = {"geocent_time": 100.0}
+
+        def make_injections_to_ifo_batch(self, theta):
+            th = np.atleast_2d(theta)
+            return th[:, 0:1, None] * sig[None, :, :]
+
+    tmpl = _StubTemplate()
+    common = dict(
+        data=data,
+        f=f,
+        ifos_list=["H1", "L1"],
+        noise=psd,
+        template=tmpl,
+        ddims=False,
+        nsegs=2,
+        gpu=False,
+        time_bounds=(99.95, 100.05),
+        time_reference=100.0,
+        time_marginalization=False,
+        time_fs=2048.0,
+    )
+    lik_raw = GWLikelihoods(include_norm=False, **common)
+    lik_norm = GWLikelihoods(include_norm=True, **common)
+    lik_pd = GWLikelihoods(
+        data=data, f=f, ifos_list=["H1", "L1"], noise=psd, template=tmpl,
+        ddims=True, nsegs=2, shape_per_detector=True, gpu=False,
+        time_bounds=(99.95, 100.05), time_reference=100.0,
+        time_marginalization=False, time_fs=2048.0,
+    )
+
+    expected_norm = -n_freq * n_ifo * np.log(2.0 * np.pi)
+    assert lik_norm.gaussian_log_norm == pytest.approx(expected_norm)
+
+    th_g = np.array([1.05])
+    th_w = np.array([1.05, 0.0, 0.0])  # log10(level) = 0 -> level = 1
+    big = 1e4
+    th_h_shared = np.array([1.05, big, big, big])
+    th_h_pd = np.array([1.05, big, big, big, big, big, big, big, big])
+
+    # Fixed-time exact parity with hyperbolic Gaussian limit
+    ll_g_raw = float(lik_raw.gaussian(th_g))
+    ll_g_norm = float(lik_norm.gaussian(th_g))
+    ll_w_norm = float(lik_norm.whittle_level(th_w))
+    ll_h_shared = float(lik_raw.hyperbolic_classic(th_h_shared))
+    ll_h_pd = float(lik_pd.hyperbolic_classic(th_h_pd))
+
+    assert ll_g_norm - ll_g_raw == pytest.approx(expected_norm, rel=1e-12)
+    assert ll_w_norm == pytest.approx(ll_g_norm, abs=1e-10)
+    assert ll_h_shared == pytest.approx(ll_g_norm, abs=1e-3)
+    assert ll_h_pd == pytest.approx(ll_g_norm, abs=1e-3)
+
+    # Time-marginalized exact parity with hyperbolic Gaussian limit
+    ll_gtm_raw = float(lik_raw.gaussian_timemarg(th_g))
+    ll_gtm_norm = float(lik_norm.gaussian_timemarg(th_g))
+    ll_wtm_norm = float(lik_norm.whittle_timemarg(th_w))
+    ll_htm_shared = float(lik_raw.hyperbolic_classic_timemarg(th_h_shared, method="exact"))
+    ll_htm_pd = float(lik_pd.hyperbolic_classic_timemarg(th_h_pd, method="exact"))
+
+    assert ll_gtm_norm - ll_gtm_raw == pytest.approx(expected_norm, rel=1e-12)
+    assert ll_wtm_norm == pytest.approx(ll_gtm_norm, abs=1e-10)
+    assert ll_htm_shared == pytest.approx(ll_gtm_norm, abs=1e-3)
+    assert ll_htm_pd == pytest.approx(ll_gtm_norm, abs=1e-3)
