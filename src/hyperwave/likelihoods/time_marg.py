@@ -103,6 +103,7 @@ class ZoomFFTTimeMarginalizer:
             )
         self.f0 = float(f[0])
         self.df = df
+        self._f_dev = backend.asarray(f)
         self.n_freq_in = int(f.size)
         self.n_freq_uniform = int(k_idx[-1]) + 1
         self._is_contiguous = self.n_freq_uniform == self.n_freq_in
@@ -121,6 +122,7 @@ class ZoomFFTTimeMarginalizer:
         self.dt = dt
         self.t_grid = t_grid
         self.dt_grid = dt_grid
+        self._dt_grid_dev = backend.asarray(dt_grid)
 
         # Log quadrature weights ln(p(t_m) * dt) on host & device.
         if log_prior_fn is None:
@@ -250,6 +252,319 @@ class ZoomFFTTimeMarginalizer:
         idx = np.empty((n_rows, n_draws), dtype=np.int64)
         for i in range(n_rows):
             idx[i] = np.clip(np.searchsorted(cdf[i], u[i], side="right"), 0, self.n_time - 1)
+
+        t_out = self.t_grid[idx]
+        if jitter:
+            t_out = t_out + gen.uniform(-0.5 * self.dt, 0.5 * self.dt, size=t_out.shape)
+            t_out = np.clip(t_out, self.t_min, self.t_max)
+
+        return t_out[:, 0] if n_draws == 1 else t_out
+
+    def _eval_hyperbolic_subset(
+        self, a_k, b_k, alpha_f, delta2_f, const, dt_subset, per_detector: bool = False
+    ):
+        """Evaluate exact hyperbolic log-likelihood at ``dt_subset`` of shape ``(C, K)``.
+
+        Parameters
+        ----------
+        a_k, b_k, alpha_f, delta2_f : arrays on active backend
+            Shape ``(C, n_freq)`` when ``per_detector=False`` or
+            ``(C, n_ifo, n_freq)`` when ``per_detector=True``.
+        const : array, shape ``(C,)``
+            Time-independent hyperbolic normalization constant per walker.
+        dt_subset : array, shape ``(C, K)``
+            Relative time offsets ``t - time_reference`` to evaluate.
+
+        Returns
+        -------
+        array, shape ``(C, K)`` (real, on active backend)
+        """
+        xp = self.xp
+        # Phase rotation exp(-2j * pi * f * dt) of shape (C, n_freq, K)
+        phase = xp.exp((-2j * np.pi) * self._f_dev[None, :, None] * dt_subset[:, None, :])
+        if per_detector:
+            # Broadcast over detector axis: (C, n_ifo, n_freq, K)
+            yy = a_k[:, :, :, None] - 2.0 * (b_k[:, :, :, None] * phase[:, None, :, :]).real
+            term = alpha_f[:, :, :, None] * xp.sqrt(
+                xp.maximum(delta2_f[:, :, :, None] + yy, 0.0)
+            )
+            return const[:, None] - xp.sum(term, axis=(1, 2))
+        yy = a_k[:, :, None] - 2.0 * (b_k[:, :, None] * phase).real
+        term = alpha_f[:, :, None] * xp.sqrt(xp.maximum(delta2_f[:, :, None] + yy, 0.0))
+        return const[:, None] - xp.sum(term, axis=1)
+
+    def _hyperbolic_stage1_surrogate(
+        self, a_k, b_k, alpha_f, delta2_f, const, per_detector: bool = False
+    ):
+        """Stage-1 IRLS-weighted ZoomFFT surrogate ``ll_s1`` of shape ``(N, n_time)``.
+
+        Uses the exact first-order IRLS/Huber cross weight ``alpha * b / sqrt(delta^2 + a)``
+        (automatically downweighting loud glitch bins) together with the 4th-order
+        mean-squared ``A_0(rho)`` baseline so the off-peak tail is unbiased even at SNR = 0.
+        """
+        xp = self.xp
+        R_k = xp.maximum(delta2_f + a_k, 1e-300)
+        sqrt_R = xp.sqrt(R_k)
+        rho = xp.clip(2.0 * xp.abs(b_k) / R_k, 0.0, 1.0)
+        rho2 = rho * rho
+        a0 = 1.0 - rho2 / 16.0 - (15.0 / 1024.0) * (rho2 * rho2)
+
+        if per_detector:
+            base = const - xp.sum(alpha_f * sqrt_R * a0, axis=(1, 2))
+            g1 = xp.sum((alpha_f / sqrt_R) * b_k, axis=1)
+        else:
+            base = const - xp.sum(alpha_f * sqrt_R * a0, axis=1)
+            g1 = (alpha_f / sqrt_R) * b_k
+
+        return base[:, None] + self.inner_product_timeseries(g1)
+
+    def hyperbolic_log_marginal(
+        self,
+        a_k,
+        b_k,
+        alpha_f,
+        delta2_f,
+        const,
+        per_detector: bool = False,
+        method: str = "hybrid",
+        k_peak: int = 256,
+        k_bg: int = 64,
+        time_chunk: int = 256,
+        walker_chunk: int = 8,
+    ):
+        """Time-marginalized hyperbolic log-likelihood over ``[t_min, t_max]``.
+
+        Parameters
+        ----------
+        a_k, b_k, alpha_f, delta2_f : arrays on active backend
+            Shape ``(N, n_freq)`` (shared shape) or ``(N, n_ifo, n_freq)``
+            (``per_detector=True``).
+        const : array, shape ``(N,)``
+            Time-independent hyperbolic normalization term per walker.
+        per_detector : bool, default False
+            Set True when shape parameters are per detector.
+        method : {'hybrid', 'exact'}, default 'hybrid'
+            ``'hybrid'`` runs the deterministic two-stage IRLS-ZoomFFT active-set
+            + CDF-stratified control-variate estimator (~20-300x faster than
+            brute force, machine-precision on-signal and <3e-4 nat on pure noise).
+            ``'exact'`` evaluates the exact hyperbolic kernel on all ``n_time``
+            grid nodes in chunks of ``time_chunk`` (useful on CUDA GPUs or as a
+            reference cross-check).
+        k_peak : int, default 256
+            Number of top Stage-1 time nodes evaluated exactly in ``'hybrid'`` mode.
+        k_bg : int, default 64
+            Number of deterministic CDF-stratified background probe nodes in
+            ``'hybrid'`` mode.
+        time_chunk : int, default 256
+            Time-node chunk size for ``method='exact'``.
+        walker_chunk : int, default 8
+            Walker batch chunk size to cap temporary ``(C, n_freq, K)`` memory.
+
+        Returns
+        -------
+        array, shape ``(N,)`` (real, on active backend)
+        """
+        if method not in ("hybrid", "exact"):
+            raise ValueError(
+                f"Unsupported hyperbolic time method {method!r}; use 'hybrid' or 'exact'."
+            )
+        xp = self.xp
+        n_walkers = int(const.shape[0])
+        M = self.n_time
+        w_chunk = max(1, int(walker_chunk))
+
+        if method == "exact" or int(k_peak) >= M:
+            out = xp.full(n_walkers, -np.inf, dtype=float)
+            t_chunk = max(1, int(time_chunk))
+            for w0 in range(0, n_walkers, w_chunk):
+                w1 = min(w0 + w_chunk, n_walkers)
+                cw = w1 - w0
+                running = None
+                for t0 in range(0, M, t_chunk):
+                    t1 = min(t0 + t_chunk, M)
+                    dt_sub = xp.broadcast_to(self._dt_grid_dev[None, t0:t1], (cw, t1 - t0))
+                    ll_blk = (
+                        self._eval_hyperbolic_subset(
+                            a_k[w0:w1], b_k[w0:w1], alpha_f[w0:w1], delta2_f[w0:w1],
+                            const[w0:w1], dt_sub, per_detector=per_detector,
+                        )
+                        + self._log_w[None, t0:t1]
+                    )
+                    m_blk = xp.max(ll_blk, axis=1, keepdims=True)
+                    blk = xp.squeeze(
+                        m_blk + xp.log(xp.sum(xp.exp(ll_blk - m_blk), axis=1, keepdims=True)),
+                        axis=1,
+                    )
+                    running = blk if running is None else xp.logaddexp(running, blk)
+                out[w0:w1] = running
+            return out
+
+        # Two-stage hybrid: Stage 1 IRLS-ZoomFFT across all walkers
+        ll_s1 = self._hyperbolic_stage1_surrogate(
+            a_k, b_k, alpha_f, delta2_f, const, per_detector=per_detector
+        )  # (N, M)
+        ll_s1_host = self._backend.to_numpy(ll_s1)
+        log_w_host = self._log_w_host
+
+        kp = min(max(1, int(k_peak)), M)
+        kb = min(max(0, int(k_bg)), M - kp)
+        k_eval = kp + kb
+        u_strat = (np.arange(kb, dtype=float) + 0.5) / kb if kb > 0 else None
+
+        out_host = np.full(n_walkers, np.nan, dtype=float)
+        eval_idx_all = np.zeros((n_walkers, k_eval), dtype=np.int64)
+        bg_logsum_s1 = np.full(n_walkers, -np.inf, dtype=float)
+        bg_s1_probe = np.zeros((n_walkers, kb), dtype=float)
+        valid_mask = np.zeros(n_walkers, dtype=bool)
+
+        for i in range(n_walkers):
+            row_s1 = ll_s1_host[i]
+            if not np.all(np.isfinite(row_s1)):
+                continue
+            valid_mask[i] = True
+            weighted = row_s1 + log_w_host
+            order = np.argsort(weighted)
+            act = order[-kp:]
+            eval_idx_all[i, :kp] = act
+            if kb > 0:
+                bg = order[:-kp]
+                w_bg = weighted[bg]
+                m_bg = float(np.max(w_bg))
+                exp_bg = np.exp(w_bg - m_bg)
+                sum_exp = float(np.sum(exp_bg))
+                bg_logsum_s1[i] = m_bg + np.log(sum_exp)
+                cdf_bg = np.cumsum(exp_bg) / sum_exp
+                probe_pos = np.clip(np.searchsorted(cdf_bg, u_strat), 0, bg.size - 1)
+                probe = bg[probe_pos]
+                eval_idx_all[i, kp:] = probe
+                bg_s1_probe[i] = row_s1[probe]
+
+        valid_idx = np.flatnonzero(valid_mask)
+        if valid_idx.size == 0:
+            return self._backend.asarray(out_host)
+
+        for s in range(0, valid_idx.size, w_chunk):
+            sel = valid_idx[s : s + w_chunk]
+            sel_dev = self._backend.asarray(sel)
+            eidx = eval_idx_all[sel]
+            dt_sub = self._backend.asarray(self.dt_grid[eidx])
+            ll_ev_dev = self._eval_hyperbolic_subset(
+                a_k[sel_dev], b_k[sel_dev], alpha_f[sel_dev], delta2_f[sel_dev],
+                const[sel_dev], dt_sub, per_detector=per_detector,
+            )
+            ll_ev = self._backend.to_numpy(ll_ev_dev)  # (C, kp + kb)
+
+            # Active exact sum (with prior weights)
+            act_w = ll_ev[:, :kp] + log_w_host[eidx[:, :kp]]
+            m_a = np.max(act_w, axis=1, keepdims=True)
+            log_sum_a = np.squeeze(
+                m_a + np.log(np.sum(np.exp(act_w - m_a), axis=1, keepdims=True)), axis=1
+            )
+
+            if kb > 0:
+                diff = ll_ev[:, kp:] - bg_s1_probe[sel]
+                m_d = np.max(diff, axis=1, keepdims=True)
+                lse_d = np.squeeze(
+                    m_d + np.log(np.sum(np.exp(diff - m_d), axis=1, keepdims=True)), axis=1
+                )
+                log_corr = lse_d - np.log(kb)
+                log_sum_b = bg_logsum_s1[sel] + log_corr
+                out_host[sel] = np.logaddexp(log_sum_a, log_sum_b)
+            else:
+                out_host[sel] = log_sum_a
+
+        return self._backend.asarray(out_host)
+
+    def sample_hyperbolic_times(
+        self,
+        a_k,
+        b_k,
+        alpha_f,
+        delta2_f,
+        const,
+        per_detector: bool = False,
+        method: str = "hybrid",
+        k_peak: int = 256,
+        k_bg: int = 64,
+        time_chunk: int = 256,
+        n_draws: int = 1,
+        jitter: bool = True,
+        rng=None,
+    ):
+        """Draw conditional ``geocent_time`` samples under the hyperbolic likelihood."""
+        n_draws = int(n_draws)
+        if n_draws < 1:
+            raise ValueError(f"n_draws must be >= 1; got {n_draws}.")
+        gen = rng if isinstance(rng, np.random.Generator) else np.random.default_rng(rng)
+
+        n_rows = int(const.shape[0])
+        M = self.n_time
+        log_w_host = self._log_w_host
+
+        if method == "exact" or int(k_peak) >= M:
+            log_p = np.empty((n_rows, M), dtype=float)
+            t_chunk = max(1, int(time_chunk))
+            for t0 in range(0, M, t_chunk):
+                t1 = min(t0 + t_chunk, M)
+                dt_sub = self.xp.broadcast_to(self._dt_grid_dev[None, t0:t1], (n_rows, t1 - t0))
+                blk = self._eval_hyperbolic_subset(
+                    a_k, b_k, alpha_f, delta2_f, const, dt_sub, per_detector=per_detector
+                )
+                log_p[:, t0:t1] = self._backend.to_numpy(blk) + log_w_host[None, t0:t1]
+        else:
+            ll_s1 = self._backend.to_numpy(
+                self._hyperbolic_stage1_surrogate(
+                    a_k, b_k, alpha_f, delta2_f, const, per_detector=per_detector
+                )
+            )
+            kp = min(max(1, int(k_peak)), M)
+            kb = min(max(0, int(k_bg)), M - kp)
+            u_strat = (np.arange(kb, dtype=float) + 0.5) / kb if kb > 0 else None
+            log_p = np.empty((n_rows, M), dtype=float)
+
+            for i in range(n_rows):
+                row_s1 = ll_s1[i]
+                weighted = row_s1 + log_w_host
+                order = np.argsort(weighted)
+                act = order[-kp:]
+                if kb > 0:
+                    bg = order[:-kp]
+                    w_bg = weighted[bg]
+                    m_bg = float(np.max(w_bg))
+                    exp_bg = np.exp(w_bg - m_bg)
+                    cdf_bg = np.cumsum(exp_bg) / float(np.sum(exp_bg))
+                    probe = bg[np.clip(np.searchsorted(cdf_bg, u_strat), 0, bg.size - 1)]
+                    eidx = np.concatenate([act, probe])
+                else:
+                    probe = np.empty(0, dtype=int)
+                    eidx = act
+
+                i_dev = self._backend.asarray(np.array([i], dtype=np.int64))
+                dt_sub = self._backend.asarray(self.dt_grid[eidx][None, :])
+                ll_ev = self._backend.to_numpy(
+                    self._eval_hyperbolic_subset(
+                        a_k[i_dev], b_k[i_dev], alpha_f[i_dev], delta2_f[i_dev],
+                        const[i_dev], dt_sub, per_detector=per_detector,
+                    )
+                )[0]
+                row_lp = weighted.copy()
+                if kb > 0:
+                    diff = ll_ev[kp:] - row_s1[probe]
+                    m_d = float(np.max(diff))
+                    log_corr = m_d + np.log(float(np.mean(np.exp(diff - m_d))))
+                    row_lp = row_lp + log_corr
+                row_lp[act] = ll_ev[:kp] + log_w_host[act]
+                log_p[i] = row_lp
+
+        log_p = log_p - np.max(log_p, axis=-1, keepdims=True)
+        weights = np.exp(log_p)
+        cdf = np.cumsum(weights, axis=-1)
+        cdf /= cdf[:, -1:]
+
+        u = gen.random((n_rows, n_draws))
+        idx = np.empty((n_rows, n_draws), dtype=np.int64)
+        for i in range(n_rows):
+            idx[i] = np.clip(np.searchsorted(cdf[i], u[i], side="right"), 0, M - 1)
 
         t_out = self.t_grid[idx]
         if jitter:

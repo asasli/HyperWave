@@ -302,10 +302,12 @@ def test_time_marginalization_guardrails():
         ddims=False, nsegs=4, time_bounds=bounds, time_marginalization=True,
     )
     th_hyp = np.array([[1.2, 0.7, 2.0, 1.0, 1.0, 1.0, 1.0]])
-    with pytest.raises(NotImplementedError, match="hyperbolic"):
-        lik.hyperbolic(th_hyp)
-    with pytest.raises(NotImplementedError, match="hyperbolic"):
-        lik.hyperbolic_classic(th_hyp)
+    with pytest.raises(NotImplementedError, match="time_marginalization"):
+        lik.gaussian_calmarg(np.array([[1.2, 0.7]]))
+    with pytest.raises(NotImplementedError, match="time_marginalization"):
+        lik.hyperbolic_calmarg(th_hyp)
+    with pytest.raises(NotImplementedError, match="time_marginalization"):
+        lik.hyperbolic_calsample(th_hyp)
 
 
 # ---------------------------------------------------------------------------

@@ -42,6 +42,10 @@ class GWLikelihoods(BaseLikelihood):
         time_prior=None,
         time_reference=None,
         time_fs=32768.0,
+        hyperbolic_time_method="hybrid",
+        hyperbolic_time_k_peak=256,
+        hyperbolic_time_k_bg=64,
+        hyperbolic_time_chunk=256,
     ):
         """
         Parameters
@@ -58,18 +62,17 @@ class GWLikelihoods(BaseLikelihood):
             set. The added parameter count is
             ``2 * nsegs * n_ifo`` instead of ``2 * nsegs``.
         time_marginalization : bool, default False
-            If True, :meth:`gaussian` and :meth:`whittle_level` automatically
-            dispatch to :meth:`gaussian_timemarg` and :meth:`whittle_timemarg`
-            using a batched Bluestein ZoomFFT over ``time_bounds`` /
+            If True, :meth:`gaussian`, :meth:`whittle_level`,
+            :meth:`hyperbolic`, and :meth:`hyperbolic_classic` automatically
+            dispatch to their ``*_timemarg`` counterparts over ``time_bounds`` /
             ``time_prior``. Requires ``geocent_time`` to be excluded from
-            ``template.parameters``. Not supported on the nonlinear hyperbolic
-            paths (which raise ``NotImplementedError`` when enabled).
+            ``template.parameters``. Not yet supported on the ``*_calmarg`` or
+            ``*_calsample`` paths (which raise ``NotImplementedError``).
         time_bounds : tuple of (float, float), optional
             Coalescence-time prior interval ``(t_min, t_max)`` in GPS seconds.
             Setting ``time_bounds`` (or ``time_prior``) precomputes the ZoomFFT
-            plan so :meth:`gaussian_timemarg`, :meth:`whittle_timemarg`, and
-            :meth:`sample_geocent_time` can be called even when
-            ``time_marginalization=False``.
+            plan so ``*_timemarg`` and :meth:`sample_geocent_time` can be
+            called even when ``time_marginalization=False``.
         time_prior : object, optional
             Optional prior object (e.g. a ``bilby.core.prior.Prior``) providing
             ``minimum``, ``maximum``, and ``ln_prob(t)`` for non-uniform time
@@ -82,6 +85,20 @@ class GWLikelihoods(BaseLikelihood):
         time_fs : float, default 32768.0
             Target fine time-grid sampling rate in Hz for ZoomFFT quadrature
             (cell width ``dt <= 1 / time_fs``).
+        hyperbolic_time_method : {'hybrid', 'exact'}, default 'hybrid'
+            Integration scheme for :meth:`hyperbolic_timemarg` and
+            :meth:`hyperbolic_classic_timemarg`. ``'hybrid'`` uses the
+            deterministic two-stage IRLS-ZoomFFT active-set + CDF-stratified
+            control-variate estimator; ``'exact'`` evaluates the exact
+            hyperbolic kernel on every fine time node in chunks.
+        hyperbolic_time_k_peak : int, default 256
+            Number of top Stage-1 IRLS nodes evaluated exactly in ``'hybrid'``
+            hyperbolic time marginalization.
+        hyperbolic_time_k_bg : int, default 64
+            Number of deterministic CDF-stratified background probe nodes in
+            ``'hybrid'`` hyperbolic time marginalization.
+        hyperbolic_time_chunk : int, default 256
+            Time-node chunk size for ``hyperbolic_time_method='exact'``.
         """
         self._init_backend(gpu=gpu)
 
@@ -139,6 +156,11 @@ class GWLikelihoods(BaseLikelihood):
         self.yy_noise = -0.5 * self._get_yy_noise()
 
         self._segi, self._Nd, self._fb = self._build_segments(self._f, self._nsegs)
+        seg_of_freq = np.empty(self._f.size, dtype=np.int64)
+        for seg_idx, si in enumerate(self._segi):
+            seg_of_freq[si] = seg_idx
+        self._seg_of_freq = self._backend.asarray(seg_of_freq)
+        self._Nd_dev = self._backend.asarray(np.asarray(self._Nd, dtype=float))
 
         # Optional bank of calibration response curves for marginalization
         # (see :meth:`gaussian_calmarg`). Shape (n_ifo, n_curves, n_freq).
@@ -180,6 +202,15 @@ class GWLikelihoods(BaseLikelihood):
             self._caldims = self._nchannels * 2 * int(cal_n_nodes)
 
         # Optional batched ZoomFFT time marginalization (CPU NumPy + GPU CuPy).
+        if hyperbolic_time_method not in ("hybrid", "exact"):
+            raise ValueError(
+                "hyperbolic_time_method must be 'hybrid' or 'exact'; "
+                f"got {hyperbolic_time_method!r}."
+            )
+        self._hyperbolic_time_method = str(hyperbolic_time_method)
+        self._hyperbolic_time_k_peak = int(hyperbolic_time_k_peak)
+        self._hyperbolic_time_k_bg = int(hyperbolic_time_k_bg)
+        self._hyperbolic_time_chunk = int(hyperbolic_time_chunk)
         self._time_marginalization = bool(time_marginalization)
         self._time_marg = None
         if time_prior is not None and time_bounds is None:
@@ -424,6 +455,92 @@ class GWLikelihoods(BaseLikelihood):
         logl = const + self._time_marg.log_marginal_factor(g_weighted)
         return self._finish(logl)
 
+    def _hyperbolic_timemarg_inputs(self, theta, classic: bool):
+        """Prepare time-independent ``(a_k, b_k, alpha_f, delta2_f, const)`` for hyperbolic TM."""
+        xp = self.xp
+        signal = self._signals_batch(theta[:, : self._wfdims])  # (N, n_ifo, n_freq)
+        four_df = 4.0 * self.df
+        dd_ifo = (self.data.conj() * self.data).real / self.psd  # (n_ifo, n_freq)
+        hh_ifo = (signal.conj() * signal).real / self.psd[None, :, :]
+        dh_ifo = (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :]
+
+        if self._shape_per_detector:
+            alpha_seg = self._backend.asarray(self._alpha_columns(theta))  # (N, nsegs, n_ifo)
+            tail_seg = self._backend.asarray(self._tail_columns(theta))    # (N, nsegs, n_ifo)
+            delta_seg = tail_seg if classic else alpha_seg * tail_seg
+            with np.errstate(divide="ignore", invalid="ignore"):
+                log_kappa = self._backend.log_kv(self._lam_pd, alpha_seg * delta_seg)
+                const_seg = (
+                    self._lam_pd * xp.log(alpha_seg / delta_seg)
+                    + self._C0_pd
+                    - xp.log(2.0 * alpha_seg)
+                    - log_kappa
+                )
+            const = xp.sum(self._Nd_dev[None, :, None] * const_seg, axis=(1, 2))
+            # (N, nsegs, n_ifo) -> (N, n_ifo, n_freq)
+            alpha_f = xp.swapaxes(alpha_seg, 1, 2)[:, :, self._seg_of_freq]
+            delta2_f = xp.swapaxes(delta_seg * delta_seg, 1, 2)[:, :, self._seg_of_freq]
+            a_k = four_df * (dd_ifo[None, :, :] + hh_ifo)
+            b_k = four_df * dh_ifo
+            return a_k, b_k, alpha_f, delta2_f, const
+
+        alpha_raw = self._backend.asarray(self._alpha_columns(theta))
+        alpha_seg = (
+            alpha_raw
+            if self._ddims
+            else xp.broadcast_to(alpha_raw, (theta.shape[0], self._nsegs))
+        )
+        tail_seg = self._backend.asarray(theta[:, self._hdims : self._ndims])
+        delta_seg = tail_seg if classic else alpha_seg * tail_seg
+        with np.errstate(divide="ignore", invalid="ignore"):
+            log_kappa = self._backend.log_kv(self._lam, alpha_seg * delta_seg)
+            const_seg = (
+                self._lam * xp.log(alpha_seg / delta_seg)
+                + self._C0
+                - xp.log(2.0 * alpha_seg)
+                - log_kappa
+            )
+        const = xp.sum(self._Nd_dev[None, :] * const_seg, axis=1)
+        alpha_f = alpha_seg[:, self._seg_of_freq]
+        delta2_f = (delta_seg * delta_seg)[:, self._seg_of_freq]
+        a_k = four_df * xp.sum(dd_ifo[None, :, :] + hh_ifo, axis=1)
+        b_k = four_df * xp.sum(dh_ifo, axis=1)
+        return a_k, b_k, alpha_f, delta2_f, const
+
+    def _hyperbolic_timemarg(self, theta, classic: bool, method: str | None = None):
+        """Shared implementation for :meth:`hyperbolic_timemarg` / ``_classic_timemarg``."""
+        theta = self._ensure_2d(theta)
+        a_k, b_k, alpha_f, delta2_f, const = self._hyperbolic_timemarg_inputs(theta, classic)
+        logl = self._time_marg.hyperbolic_log_marginal(
+            a_k,
+            b_k,
+            alpha_f,
+            delta2_f,
+            const,
+            per_detector=self._shape_per_detector,
+            method=self._hyperbolic_time_method if method is None else method,
+            k_peak=self._hyperbolic_time_k_peak,
+            k_bg=self._hyperbolic_time_k_bg,
+            time_chunk=self._hyperbolic_time_chunk,
+        )
+        return self._finish(logl)
+
+    def hyperbolic_timemarg(self, theta, method: str | None = None):
+        """Time-marginalized hyperbolic log-likelihood (alpha/ratio parameterization).
+
+        Supports both shared and ``shape_per_detector=True`` noise models using
+        either the deterministic two-stage IRLS-ZoomFFT active-set +
+        CDF-stratified control-variate estimator (``method='hybrid'``) or
+        chunked exact evaluation over all fine time nodes (``method='exact'``).
+        """
+        self._require_time_marg("hyperbolic_timemarg")
+        return self._hyperbolic_timemarg(theta, classic=False, method=method)
+
+    def hyperbolic_classic_timemarg(self, theta, method: str | None = None):
+        """Time-marginalized hyperbolic log-likelihood (alpha/delta parameterization)."""
+        self._require_time_marg("hyperbolic_classic_timemarg")
+        return self._hyperbolic_timemarg(theta, classic=True, method=method)
+
     def sample_geocent_time(
         self,
         theta,
@@ -432,6 +549,7 @@ class GWLikelihoods(BaseLikelihood):
         jitter: bool = True,
         rng=None,
         batch_size: int = 256,
+        method: str | None = None,
     ):
         """Reconstruct conditional ``geocent_time`` draws ``p(t_c | theta, d)``.
 
@@ -439,7 +557,7 @@ class GWLikelihoods(BaseLikelihood):
         ----------
         theta : array_like, shape ``(N, ndim)`` or ``(ndim,)``
             Posterior samples produced with time marginalization enabled.
-        kind : {'gaussian', 'whittle'}, default 'gaussian'
+        kind : {'gaussian', 'whittle', 'hyperbolic', 'hyperbolic_classic'}, default 'gaussian'
             Likelihood family used during sampling.
         n_draws : int, default 1
             Number of conditional ``geocent_time`` draws per sample.
@@ -450,6 +568,8 @@ class GWLikelihoods(BaseLikelihood):
             Random generator or seed.
         batch_size : int, default 256
             Chunk size over ``theta`` rows to bound memory usage.
+        method : {'hybrid', 'exact'}, optional
+            Override ``hyperbolic_time_method`` when ``kind`` is hyperbolic.
 
         Returns
         -------
@@ -458,8 +578,9 @@ class GWLikelihoods(BaseLikelihood):
             when ``n_draws > 1``; squeezed for a single 1-D input ``theta``).
         """
         self._require_time_marg("sample_geocent_time")
-        if kind not in ("gaussian", "whittle"):
-            raise ValueError(f"Unsupported kind {kind!r}; expected 'gaussian' or 'whittle'.")
+        valid_kinds = ("gaussian", "whittle", "hyperbolic", "hyperbolic_classic")
+        if kind not in valid_kinds:
+            raise ValueError(f"Unsupported kind {kind!r}; expected one of {valid_kinds}.")
         theta_arr = np.asarray(theta)
         was_1d = theta_arr.ndim == 1
         theta2 = self._ensure_2d(theta_arr)
@@ -471,19 +592,41 @@ class GWLikelihoods(BaseLikelihood):
         for start in range(0, n_rows, int(batch_size)):
             stop = min(start + int(batch_size), n_rows)
             th = theta2[start:stop]
-            signal = self._signals_batch(th[:, : self._wfdims])
-            g = four_df * self.xp.sum(
-                (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :], axis=1
-            )
-            if kind == "whittle":
-                g_w = self.xp.zeros_like(g)
-                for i, si in enumerate(self._segi):
-                    level = self._backend.asarray(10.0 ** th[:, self._wfdims + i])[:, None]
-                    g_w[:, si] = g[:, si] / level
-                g = g_w
-            chunks.append(
-                self._time_marg.sample_times(g, n_draws=n_draws, jitter=jitter, rng=gen)
-            )
+            if kind in ("hyperbolic", "hyperbolic_classic"):
+                a_k, b_k, alpha_f, delta2_f, const = self._hyperbolic_timemarg_inputs(
+                    th, classic=(kind == "hyperbolic_classic")
+                )
+                chunks.append(
+                    self._time_marg.sample_hyperbolic_times(
+                        a_k,
+                        b_k,
+                        alpha_f,
+                        delta2_f,
+                        const,
+                        per_detector=self._shape_per_detector,
+                        method=self._hyperbolic_time_method if method is None else method,
+                        k_peak=self._hyperbolic_time_k_peak,
+                        k_bg=self._hyperbolic_time_k_bg,
+                        time_chunk=self._hyperbolic_time_chunk,
+                        n_draws=n_draws,
+                        jitter=jitter,
+                        rng=gen,
+                    )
+                )
+            else:
+                signal = self._signals_batch(th[:, : self._wfdims])
+                g = four_df * self.xp.sum(
+                    (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :], axis=1
+                )
+                if kind == "whittle":
+                    g_w = self.xp.zeros_like(g)
+                    for i, si in enumerate(self._segi):
+                        level = self._backend.asarray(10.0 ** th[:, self._wfdims + i])[:, None]
+                        g_w[:, si] = g[:, si] / level
+                    g = g_w
+                chunks.append(
+                    self._time_marg.sample_times(g, n_draws=n_draws, jitter=jitter, rng=gen)
+                )
         out = np.concatenate(chunks, axis=0)
         return out[0] if was_1d else out
 
@@ -974,11 +1117,7 @@ class GWLikelihoods(BaseLikelihood):
 
     def hyperbolic(self, theta):
         if self._time_marginalization:
-            raise NotImplementedError(
-                "ZoomFFT time marginalization is not supported for hyperbolic "
-                "likelihoods (the per-bin square root is nonlinear in frequency). "
-                "Sample geocent_time explicitly instead."
-            )
+            return self.hyperbolic_timemarg(theta)
         if self._shape_per_detector:
             return self._hyperbolic_per_detector(theta, classic=False)
         theta = self._ensure_2d(theta)
@@ -1011,11 +1150,7 @@ class GWLikelihoods(BaseLikelihood):
 
     def hyperbolic_classic(self, theta):
         if self._time_marginalization:
-            raise NotImplementedError(
-                "ZoomFFT time marginalization is not supported for hyperbolic "
-                "likelihoods (the per-bin square root is nonlinear in frequency). "
-                "Sample geocent_time explicitly instead."
-            )
+            return self.hyperbolic_classic_timemarg(theta)
         if self._shape_per_detector:
             return self._hyperbolic_per_detector(theta, classic=True)
         theta = self._ensure_2d(theta)
