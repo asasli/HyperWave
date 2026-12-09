@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../assets/logo.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -564,6 +564,39 @@
     <span class="md-ellipsis">
       
         inner_residual_batch_per_ifo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.gaussian_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gaussian_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.whittle_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        whittle_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.sample_geocent_time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sample_geocent_time
       
     </span>
   </a>
@@ -1491,6 +1524,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.gaussian_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gaussian_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.whittle_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        whittle_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.sample_geocent_time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sample_geocent_time
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hyperwave.likelihoods.GWLikelihoods.gaussian_calmarg" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2375,7 +2441,7 @@ residual and likelihood algebra to CuPy while keeping a safe NumPy fallback.</p>
 
 
 <h2 id="hyperwave.likelihoods.GWLikelihoods.__init__" class="doc doc-heading">
-            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">ifos_list</span><span class="p">,</span> <span class="n">noise</span><span class="p">,</span> <span class="n">template</span><span class="p">,</span> <span class="n">ddims</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">nsegs</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">infs</span><span class="o">=-</span><span class="mf">1e+300</span><span class="p">,</span> <span class="n">cpu_cores</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">calibration_bank</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_chunk</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">cal_n_nodes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_minimum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_maximum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">shape_per_detector</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span></code>
+            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">ifos_list</span><span class="p">,</span> <span class="n">noise</span><span class="p">,</span> <span class="n">template</span><span class="p">,</span> <span class="n">ddims</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">nsegs</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">infs</span><span class="o">=-</span><span class="mf">1e+300</span><span class="p">,</span> <span class="n">cpu_cores</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">calibration_bank</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_chunk</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">cal_n_nodes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_minimum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_maximum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">shape_per_detector</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_marginalization</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_bounds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_prior</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_reference</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_fs</span><span class="o">=</span><span class="mf">32768.0</span><span class="p">)</span></code>
 
 </h2>
 
@@ -2418,6 +2484,101 @@ set. The added parameter count is
             </td>
             <td>
                   <code>False</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>time_marginalization</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If True, :meth:<code>gaussian</code> and :meth:<code>whittle_level</code> automatically
+dispatch to :meth:<code>gaussian_timemarg</code> and :meth:<code>whittle_timemarg</code>
+using a batched Bluestein ZoomFFT over <code>time_bounds</code> /
+<code>time_prior</code>. Requires <code>geocent_time</code> to be excluded from
+<code>template.parameters</code>. Not supported on the nonlinear hyperbolic
+paths (which raise <code>NotImplementedError</code> when enabled).</p>
+              </div>
+            </td>
+            <td>
+                  <code>False</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>time_bounds</code>
+            </td>
+            <td>
+                  <code>tuple of (float, float)</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Coalescence-time prior interval <code>(t_min, t_max)</code> in GPS seconds.
+Setting <code>time_bounds</code> (or <code>time_prior</code>) precomputes the ZoomFFT
+plan so :meth:<code>gaussian_timemarg</code>, :meth:<code>whittle_timemarg</code>, and
+:meth:<code>sample_geocent_time</code> can be called even when
+<code>time_marginalization=False</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>time_prior</code>
+            </td>
+            <td>
+                  <code><span title="object">object</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Optional prior object (e.g. a <code>bilby.core.prior.Prior</code>) providing
+<code>minimum</code>, <code>maximum</code>, and <code>ln_prob(t)</code> for non-uniform time
+marginalization. If <code>time_bounds</code> is omitted, bounds are taken
+from <code>(time_prior.minimum, time_prior.maximum)</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>time_reference</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Reference GPS <code>geocent_time</code> at which <code>template</code> evaluates
+waveforms. Defaults to <code>template.static_parameters['geocent_time']</code>
+when present, else the template's <code>trigger_time</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>time_fs</code>
+            </td>
+            <td>
+                  <code><span title="float">float</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Target fine time-grid sampling rate in Hz for ZoomFFT quadrature
+(cell width <code>dt &lt;= 1 / time_fs</code>).</p>
+              </div>
+            </td>
+            <td>
+                  <code>32768.0</code>
             </td>
           </tr>
       </tbody>
@@ -2483,6 +2644,202 @@ Used by :meth:<code>hyperbolic</code> / :meth:<code>hyperbolic_classic</code> wh
 
         <p>Batched per-detector residual; returns shape <code>(N, n_ifo, n_freq)</code>.</p>
 <p>Same as :meth:<code>inner_residual_batch</code> but with the detector axis kept.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="hyperwave.likelihoods.GWLikelihoods.gaussian_timemarg" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">gaussian_timemarg</span><span class="p">(</span><span class="n">theta</span><span class="p">)</span></code>
+
+</h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Gaussian log-likelihood analytically marginalized over <code>geocent_time</code>.</p>
+<p>Uses a batched Bluestein ZoomFFT on the active backend (NumPy or CuPy)
+with exact midpoint quadrature across <code>time_bounds</code> at <code>time_fs</code>.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="hyperwave.likelihoods.GWLikelihoods.whittle_timemarg" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">whittle_timemarg</span><span class="p">(</span><span class="n">theta</span><span class="p">)</span></code>
+
+</h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Per-segment Whittle log-likelihood marginalized over <code>geocent_time</code>.</p>
+<p>Because the Whittle residual is linear in the frequency-bin cross term
+within each segment, weighting <code>g_k</code> by <code>1 / level_s</code> before the
+batched Bluestein ZoomFFT gives exact time marginalization at the cost
+of a single FFT pass.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="hyperwave.likelihoods.GWLikelihoods.sample_geocent_time" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">sample_geocent_time</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">kind</span><span class="o">=</span><span class="s1">'gaussian'</span><span class="p">,</span> <span class="n">n_draws</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">jitter</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">256</span><span class="p">)</span></code>
+
+</h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Reconstruct conditional <code>geocent_time</code> draws <code>p(t_c | theta, d)</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>theta</code>
+            </td>
+            <td>
+                  <code>array_like, shape ``(N, ndim)`` or ``(ndim,)``</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Posterior samples produced with time marginalization enabled.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>kind</code>
+            </td>
+            <td>
+                  <code>(&#39;gaussian&#39;, &#39;whittle&#39;)</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Likelihood family used during sampling.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;gaussian&#39;</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>n_draws</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Number of conditional <code>geocent_time</code> draws per sample.</p>
+              </div>
+            </td>
+            <td>
+                  <code>1</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>jitter</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Add uniform sub-cell jitter <code>U(-dt/2, +dt/2)</code> strictly inside
+<code>time_bounds</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>True</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rng</code>
+            </td>
+            <td>
+                  <code>Generator or <span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Random generator or seed.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>batch_size</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Chunk size over <code>theta</code> rows to bound memory usage.</p>
+              </div>
+            </td>
+            <td>
+                  <code>256</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code>ndarray</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>GPS <code>geocent_time</code> draws of shape <code>(N,)</code> (or <code>(N, n_draws)</code>
+when <code>n_draws &gt; 1</code>; squeezed for a single 1-D input <code>theta</code>).</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
     </div>
