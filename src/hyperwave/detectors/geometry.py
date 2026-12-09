@@ -53,6 +53,9 @@ def greenwich_mean_sidereal_time(gps_time):
     _require_lal()
     times = np.asarray(gps_time, dtype=float)
     flat = np.atleast_1d(times).ravel()
+    if flat.size > 1 and np.all(flat == flat[0]):
+        val = float(lal.GreenwichMeanSiderealTime(lal.LIGOTimeGPS(float(flat[0]))))
+        return np.full(times.shape, val, dtype=float)
     out = np.fromiter(
         (lal.GreenwichMeanSiderealTime(lal.LIGOTimeGPS(float(t))) for t in flat),
         dtype=float,

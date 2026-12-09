@@ -43,6 +43,7 @@ from .likelihoods import (
 )
 from .ml4gw import ml4gw_available, torch_cuda_available
 from .result import Result
+from .ripple import jax_gpu_available, ripple_available
 from .utils import load_object, save_object
 
 __all__ = [
@@ -84,6 +85,8 @@ __all__ = [
     # acceleration probes
     "ml4gw_available",
     "torch_cuda_available",
+    "ripple_available",
+    "jax_gpu_available",
     # subpackages
     "detectors",
     "plots",

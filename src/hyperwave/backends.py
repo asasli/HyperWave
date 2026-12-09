@@ -41,6 +41,22 @@ class ArrayBackend:
     use_gpu: bool
 
     def asarray(self, data: Any, dtype: Any | None = None) -> Any:
+        if self.use_gpu and cp is not None:
+            if isinstance(data, cp.ndarray):
+                return cp.asarray(data, dtype=dtype)
+            if hasattr(data, "__dlpack__") and hasattr(data, "__dlpack_device__"):
+                try:
+                    dev_type, _ = data.__dlpack_device__()
+                except Exception:
+                    dev_type = None
+                # DLPack device type 2 == kDLCUDA: zero-copy GPU handoff
+                # (e.g. JAX GPU arrays from RippleWaveform -> CuPy).
+                if dev_type == 2:
+                    arr = cp.from_dlpack(data)
+                    if dtype is not None and arr.dtype != cp.dtype(dtype):
+                        return arr.astype(dtype, copy=False)
+                    return arr
+                return cp.asarray(np.asarray(data), dtype=dtype)
         return self.xp.asarray(data, dtype=dtype)
 
     def array(self, data: Any, dtype: Any | None = None) -> Any:

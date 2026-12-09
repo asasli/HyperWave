@@ -270,11 +270,19 @@ class GWLikelihoods(BaseLikelihood):
                 "templates are evaluated at the fixed time_reference."
             )
 
+    def _template_signals_batch(self, p):
+        """Call ``template.make_injections_to_ifo_batch``, keeping GPU arrays on device when supported."""
+        if self._use_gpu and getattr(self._template, "supports_device_batch", False):
+            raw = self._template.make_injections_to_ifo_batch(p, on_device=True)
+        else:
+            raw = self._template.make_injections_to_ifo_batch(p)
+        return self._backend.asarray(raw)
+
     def _signals_batch(self, p):
         """Return projected waveforms of shape ``(N, n_ifo, n_freq)`` on active backend."""
         p = self._ensure_2d(p)
         if self._batched_template:
-            return self._backend.asarray(self._template.make_injections_to_ifo_batch(p))
+            return self._template_signals_batch(p)
         signals = []
         for walker in range(p.shape[0]):
             sig = self._template.make_injections_to_ifo(np.asarray(p[walker, :]))
@@ -328,7 +336,7 @@ class GWLikelihoods(BaseLikelihood):
         Returns ``(N, n_freq)`` = ``4 Re[df * sum_ifo conj(r) r / Sn]`` with one
         batched template call (no per-walker loop).
         """
-        signal = self._backend.asarray(self._template.make_injections_to_ifo_batch(p))
+        signal = self._template_signals_batch(p)
         residual = self.data[None, :, :] - signal  # (N, n_ifo, n_freq)
         yy = (residual.conj() * residual) / self.psd[None, :, :]
         syy = self.df * self.xp.sum(yy, axis=1)  # sum over detectors -> (N, n_freq)
@@ -366,7 +374,7 @@ class GWLikelihoods(BaseLikelihood):
 
         Same as :meth:`inner_residual_batch` but with the detector axis kept.
         """
-        signal = self._backend.asarray(self._template.make_injections_to_ifo_batch(p))
+        signal = self._template_signals_batch(p)
         residual = self.data[None, :, :] - signal  # (N, n_ifo, n_freq)
         yy = (residual.conj() * residual) / self.psd[None, :, :]
         return 4.0 * self.xp.real(self.df * yy)
@@ -660,9 +668,7 @@ class GWLikelihoods(BaseLikelihood):
                 "hyperwave.detectors.make_calibration_bank(...)."
             )
         theta = self._ensure_2d(theta)
-        signal = self._backend.asarray(
-            self._template.make_injections_to_ifo_batch(theta[:, : self._wfdims])
-        )  # (N, n_ifo, n_freq)
+        signal = self._template_signals_batch(theta[:, : self._wfdims])  # (N, n_ifo, n_freq)
         four_df = 4.0 * self.df
         dh = four_df * (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :]
         hh = four_df * (signal.conj() * signal).real / self.psd[None, :, :]
@@ -720,9 +726,7 @@ class GWLikelihoods(BaseLikelihood):
         marginal as a host array.
         """
         theta2 = self._ensure_2d(theta)
-        signal = self._backend.asarray(
-            self._template.make_injections_to_ifo_batch(theta2[:, : self._wfdims])
-        )  # (N, n_ifo, n_freq)
+        signal = self._template_signals_batch(theta2[:, : self._wfdims])  # (N, n_ifo, n_freq)
         # Cross / power integrands, computed once and contracted per curve chunk.
         cross = (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :]   # (N, n_ifo, n_freq)
         power = (signal.conj() * signal).real / self.psd[None, :, :]             # (N, n_ifo, n_freq)
@@ -822,9 +826,7 @@ class GWLikelihoods(BaseLikelihood):
         few) ``theta`` rather than the marginalized scalar.
         """
         theta = self._ensure_2d(theta)
-        signal = self._backend.asarray(
-            self._template.make_injections_to_ifo_batch(theta[:, : self._wfdims])
-        )  # (N, n_ifo, n_freq)
+        signal = self._template_signals_batch(theta[:, : self._wfdims])  # (N, n_ifo, n_freq)
         four_df = 4.0 * self.df
         if kind == "gaussian":
             dh = four_df * (self.data.conj()[None, :, :] * signal) / self.psd[None, :, :]
@@ -1011,9 +1013,7 @@ class GWLikelihoods(BaseLikelihood):
         """
         phys = theta[:, : -self._caldims]
         cal = theta[:, -self._caldims :]
-        signal = self._backend.asarray(
-            self._template.make_injections_to_ifo_batch(phys[:, : self._wfdims])
-        )
+        signal = self._template_signals_batch(phys[:, : self._wfdims])
         signal = signal * self._calibration_factor(cal)
         residual = self.data[None, :, :] - signal
         yy = (residual.conj() * residual) / self.psd[None, :, :]
