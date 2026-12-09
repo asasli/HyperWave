@@ -160,7 +160,6 @@ def benchmark_event(name, cfg):
 
     # Sweep prior-grid phase offset across one coarse Bilby-style step (2 / f_s = 0.488 ms).
     dt_coarse = 2.0 / cfg["fs"]
-    dt_native = 1.0 / cfg["fs"]
     n_shifts = 41
     shifts = np.linspace(0.0, dt_coarse, n_shifts, endpoint=False)
     err_coarse = np.empty(n_shifts)
