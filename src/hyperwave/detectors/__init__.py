@@ -15,7 +15,7 @@ Instrument-specific layers: :mod:`~hyperwave.detectors.lvk`,
 :mod:`~hyperwave.detectors.lisa`.
 """
 
-from . import conditioning, data, geometry, lisa, lvk, psd, strain, waveforms, whitening
+from . import conditioning, data, geometry, lvk, psd, strain, waveforms, whitening
 from .calibration import SplineCalibration, make_calibration_bank
 from .conditioning import condition_band, find_spectral_lines, whiteness_report
 from .data import Interferometer, InterferometerList
@@ -68,3 +68,11 @@ __all__ = [
     "lvk",
     "lisa",
 ]
+
+
+def __getattr__(name: str):
+    if name == "lisa":
+        from . import lisa
+
+        return lisa
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

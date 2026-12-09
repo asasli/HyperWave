@@ -51,3 +51,7 @@
 ::: hyperwave.detectors.whitening.ToeplitzWhitener
 
 ::: hyperwave.detectors.lisa.aet
+
+::: hyperwave.detectors.lisa.aet.LISAAETTDTemplate
+
+::: hyperwave.detectors.lisa.aet.build_lisa_aet_td_likelihood

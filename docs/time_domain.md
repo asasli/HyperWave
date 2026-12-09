@@ -130,6 +130,10 @@ print("TD Gaussian:", like.gaussian(theta))
 print("TD Hyperbolic (ML fixed):", like.hyperbolic_fixed(theta))
 ```
 
-See `examples/pe_time_domain/bbh_td_pe.py` for a full runnable PE script with
-`eryn`, `pocomc`, or `dynesty`, optional L1 blip glitch injection, distance
-marginalization, and FFT-free time-domain waveform reconstruction.
+See `examples/pe_time_domain/bbh_td_pe.py` for a full runnable LVK PE script
+with `eryn`, `pocomc`, or `dynesty`, optional L1 blip glitch injection,
+distance marginalization, and FFT-free time-domain waveform reconstruction.
+For LISA A/E(/T) time-domain PE with eager `lisaanalysistools` containers
+(`DataResidualArray`, `AE1SensitivityMatrix`, `AnalysisContainer`), see
+`build_lisa_aet_td_likelihood` in [LISA](lisa.md) and
+`examples/lisa/lisa_td_pe.py`.

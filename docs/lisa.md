@@ -7,10 +7,13 @@ any TDI waveform generator to the standard likelihood stack:
 generator (bbhx / GBGPU)  →  LISAAETTemplate  →  build_lisa_aet_likelihood  →  sampler
 ```
 
-The bridge accepts raw NumPy arrays or lisatools containers
-(`AnalysisContainer` / `DataResidualArray`; imported lazily), and exposes the
-**vectorized** path: pass `batch_signal_model` and the whole walker population
-is generated in one bbhx/GBGPU call per likelihood evaluation.
+The bridge imports `lisaanalysistools` (`lisatools`) **eagerly** at module
+load (`AnalysisContainer`, `DataResidualArray`, `AE1SensitivityMatrix`,
+`AET1SensitivityMatrix`, `SensitivityMatrix`) and exposes both frequency-domain
+and time-domain vectorized paths: pass `batch_signal_model` and the whole
+walker population is generated in one generator call per likelihood evaluation.
+`hyperwave.detectors.lisa` is loaded when imported explicitly (so LVK-only
+environments without `lisaanalysistools` still import `hyperwave` cleanly).
 
 ## Massive black-hole binaries (SMBHB, bbhx)
 
@@ -44,6 +47,47 @@ likelihood residual is well defined. 8 sampled parameters; `fddot` static.
 `gbgpu` 1.1.3 from PyPI works where the CPU has AVX-512 (Intel Skylake) or via
 its CUDA path; its modern (`master`) API requires a migration tracked in
 `TODO.md`.
+
+## Time-domain LISA PE (`lisatools` + `TDGWLikelihoods`)
+
+For localized LISA glitches, data gaps, or native time-domain waveform models
+(EMRIs, bursts, TD TDI responses), the same `lisatools` containers feed
+directly into HyperWave's time-domain AR($p$)-whitened Gaussian and
+block-hyperbolic likelihoods:
+
+```python
+from hyperwave.detectors.lisa import (
+    AE1SensitivityMatrix,
+    AnalysisContainer,
+    DataResidualArray,
+    LISAAETTDTemplate,
+    build_lisa_aet_td_likelihood,
+)
+
+data_res = DataResidualArray(tdi_ae_td, dt=15.0)
+sens = AE1SensitivityMatrix(f_pos)
+container = AnalysisContainer(data_res, sens)
+
+template = LISAAETTDTemplate(
+    parameters=[...],
+    signal_model=my_td_generator,
+    batch_signal_model=my_td_batch_generator,
+    dt=15.0,
+    n_samples=tdi_ae_td.shape[1],
+    channels=("A", "E"),
+)
+like = build_lisa_aet_td_likelihood(
+    data_td=container,
+    template=template,
+    order=256,
+    block_size=16,
+    shape_per_detector=True,
+)
+```
+
+An existing frequency-domain `LISAAETTemplate` (e.g. `bbhx` or `gbgpu`) can also
+be wrapped via `LISAAETTDTemplate.from_fd_template(fd_template, freqs, dt, n_samples)`.
+See `examples/lisa/lisa_td_pe.py` for a full runnable example.
 
 ## Custom generators
 
