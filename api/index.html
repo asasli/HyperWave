@@ -593,6 +593,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.hyperbolic_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hyperbolic_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.hyperbolic_classic_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hyperbolic_classic_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hyperwave.likelihoods.GWLikelihoods.sample_geocent_time" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1546,6 +1568,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.hyperbolic_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hyperbolic_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.hyperbolic_classic_timemarg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        hyperbolic_classic_timemarg
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hyperwave.likelihoods.GWLikelihoods.sample_geocent_time" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2441,7 +2485,7 @@ residual and likelihood algebra to CuPy while keeping a safe NumPy fallback.</p>
 
 
 <h2 id="hyperwave.likelihoods.GWLikelihoods.__init__" class="doc doc-heading">
-            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">ifos_list</span><span class="p">,</span> <span class="n">noise</span><span class="p">,</span> <span class="n">template</span><span class="p">,</span> <span class="n">ddims</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">nsegs</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">infs</span><span class="o">=-</span><span class="mf">1e+300</span><span class="p">,</span> <span class="n">cpu_cores</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">calibration_bank</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_chunk</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">cal_n_nodes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_minimum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_maximum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">shape_per_detector</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_marginalization</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_bounds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_prior</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_reference</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_fs</span><span class="o">=</span><span class="mf">32768.0</span><span class="p">)</span></code>
+            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">ifos_list</span><span class="p">,</span> <span class="n">noise</span><span class="p">,</span> <span class="n">template</span><span class="p">,</span> <span class="n">ddims</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">nsegs</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">infs</span><span class="o">=-</span><span class="mf">1e+300</span><span class="p">,</span> <span class="n">cpu_cores</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">calibration_bank</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_chunk</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">cal_n_nodes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_minimum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_maximum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">shape_per_detector</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_marginalization</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_bounds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_prior</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_reference</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_fs</span><span class="o">=</span><span class="mf">32768.0</span><span class="p">,</span> <span class="n">hyperbolic_time_method</span><span class="o">=</span><span class="s1">'hybrid'</span><span class="p">,</span> <span class="n">hyperbolic_time_k_peak</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">hyperbolic_time_k_bg</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">hyperbolic_time_chunk</span><span class="o">=</span><span class="mi">256</span><span class="p">)</span></code>
 
 </h2>
 
@@ -2495,12 +2539,12 @@ set. The added parameter count is
             </td>
             <td>
               <div class="doc-md-description">
-                <p>If True, :meth:<code>gaussian</code> and :meth:<code>whittle_level</code> automatically
-dispatch to :meth:<code>gaussian_timemarg</code> and :meth:<code>whittle_timemarg</code>
-using a batched Bluestein ZoomFFT over <code>time_bounds</code> /
+                <p>If True, :meth:<code>gaussian</code>, :meth:<code>whittle_level</code>,
+:meth:<code>hyperbolic</code>, and :meth:<code>hyperbolic_classic</code> automatically
+dispatch to their <code>*_timemarg</code> counterparts over <code>time_bounds</code> /
 <code>time_prior</code>. Requires <code>geocent_time</code> to be excluded from
-<code>template.parameters</code>. Not supported on the nonlinear hyperbolic
-paths (which raise <code>NotImplementedError</code> when enabled).</p>
+<code>template.parameters</code>. Not yet supported on the <code>*_calmarg</code> or
+<code>*_calsample</code> paths (which raise <code>NotImplementedError</code>).</p>
               </div>
             </td>
             <td>
@@ -2518,9 +2562,8 @@ paths (which raise <code>NotImplementedError</code> when enabled).</p>
               <div class="doc-md-description">
                 <p>Coalescence-time prior interval <code>(t_min, t_max)</code> in GPS seconds.
 Setting <code>time_bounds</code> (or <code>time_prior</code>) precomputes the ZoomFFT
-plan so :meth:<code>gaussian_timemarg</code>, :meth:<code>whittle_timemarg</code>, and
-:meth:<code>sample_geocent_time</code> can be called even when
-<code>time_marginalization=False</code>.</p>
+plan so <code>*_timemarg</code> and :meth:<code>sample_geocent_time</code> can be
+called even when <code>time_marginalization=False</code>.</p>
               </div>
             </td>
             <td>
@@ -2579,6 +2622,76 @@ when present, else the template's <code>trigger_time</code>.</p>
             </td>
             <td>
                   <code>32768.0</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>hyperbolic_time_method</code>
+            </td>
+            <td>
+                  <code>(&#39;hybrid&#39;, &#39;exact&#39;)</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Integration scheme for :meth:<code>hyperbolic_timemarg</code> and
+:meth:<code>hyperbolic_classic_timemarg</code>. <code>'hybrid'</code> uses the
+deterministic two-stage IRLS-ZoomFFT active-set + CDF-stratified
+control-variate estimator; <code>'exact'</code> evaluates the exact
+hyperbolic kernel on every fine time node in chunks.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;hybrid&#39;</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>hyperbolic_time_k_peak</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Number of top Stage-1 IRLS nodes evaluated exactly in <code>'hybrid'</code>
+hyperbolic time marginalization.</p>
+              </div>
+            </td>
+            <td>
+                  <code>256</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>hyperbolic_time_k_bg</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Number of deterministic CDF-stratified background probe nodes in
+<code>'hybrid'</code> hyperbolic time marginalization.</p>
+              </div>
+            </td>
+            <td>
+                  <code>64</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>hyperbolic_time_chunk</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Time-node chunk size for <code>hyperbolic_time_method='exact'</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>256</code>
             </td>
           </tr>
       </tbody>
@@ -2695,8 +2808,48 @@ of a single FFT pass.</p>
 <div class="doc doc-object doc-function">
 
 
+<h2 id="hyperwave.likelihoods.GWLikelihoods.hyperbolic_timemarg" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">hyperbolic_timemarg</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
+
+</h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Time-marginalized hyperbolic log-likelihood (alpha/ratio parameterization).</p>
+<p>Supports both shared and <code>shape_per_detector=True</code> noise models using
+either the deterministic two-stage IRLS-ZoomFFT active-set +
+CDF-stratified control-variate estimator (<code>method='hybrid'</code>) or
+chunked exact evaluation over all fine time nodes (<code>method='exact'</code>).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="hyperwave.likelihoods.GWLikelihoods.hyperbolic_classic_timemarg" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">hyperbolic_classic_timemarg</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
+
+</h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Time-marginalized hyperbolic log-likelihood (alpha/delta parameterization).</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h2 id="hyperwave.likelihoods.GWLikelihoods.sample_geocent_time" class="doc doc-heading">
-            <code class="highlight language-python"><span class="n">sample_geocent_time</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">kind</span><span class="o">=</span><span class="s1">'gaussian'</span><span class="p">,</span> <span class="n">n_draws</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">jitter</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">256</span><span class="p">)</span></code>
+            <code class="highlight language-python"><span class="n">sample_geocent_time</span><span class="p">(</span><span class="n">theta</span><span class="p">,</span> <span class="n">kind</span><span class="o">=</span><span class="s1">'gaussian'</span><span class="p">,</span> <span class="n">n_draws</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">jitter</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
 
 </h2>
 
@@ -2738,7 +2891,7 @@ of a single FFT pass.</p>
                 <code>kind</code>
             </td>
             <td>
-                  <code>(&#39;gaussian&#39;, &#39;whittle&#39;)</code>
+                  <code>(&#39;gaussian&#39;, &#39;whittle&#39;, &#39;hyperbolic&#39;, &#39;hyperbolic_classic&#39;)</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2812,6 +2965,22 @@ of a single FFT pass.</p>
             </td>
             <td>
                   <code>256</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>method</code>
+            </td>
+            <td>
+                  <code>(&#39;hybrid&#39;, &#39;exact&#39;)</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Override <code>hyperbolic_time_method</code> when <code>kind</code> is hyperbolic.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;hybrid&#39;</code>
             </td>
           </tr>
       </tbody>
