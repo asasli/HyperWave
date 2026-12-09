@@ -45,24 +45,35 @@ class LVKinference:
         loglikelihood: Callable,
         sampler_name: str,
         priors: Dict[str, bilby.prior.Prior],
-        noise_priors: Dict[str, bilby.prior.Prior],
-        common_params: Dict,
+        noise_priors: Optional[Dict[str, bilby.prior.Prior]] = None,
+        common_params: Optional[Dict] = None,
         sampler_kwargs: Optional[Dict] = None,
         periodic: Optional[list] = None
     ):
         self.loglikelihood = loglikelihood
         self.sampler_name = sampler_name.lower()
         self.user_priors = priors
-        self.noise_priors = noise_priors
-        self.common = common_params
+        self.noise_priors = noise_priors or {}
+        self.common = common_params or {}
         self.kwargs = sampler_kwargs or {}
         self.periodic = periodic
+        self._log_evidence: Optional[float] = None
+        self._log_evidence_err: Optional[float] = None
         self._prepare_priors()
 
     def _prepare_priors(self):
         """Construct full Bilby prior dictionary with user and noise parameters."""
         self.priors = bilby.core.prior.PriorDict(self.user_priors)
-        if self.common["like"] not in ['gauss']:
+        like_name = str(self.common.get("like", "hyperbolic")).lower()
+        no_noise_likes = {
+            "gauss",
+            "gaussian",
+            "td_gauss",
+            "td_gaussian",
+            "hyperbolic_fixed",
+            "td_hyperbolic_fixed",
+        }
+        if self.noise_priors and like_name not in no_noise_likes:
             self.priors.update(self.noise_priors)
         self.ndims = len(self.priors)
         # Normalize `self.periodic` to be a list of integer indices.
@@ -94,8 +105,10 @@ class LVKinference:
             self._run_eryn()
         elif self.sampler_name == "pocomc":
             self._run_pocomc()
+        elif self.sampler_name == "dynesty":
+            self._run_dynesty()
         else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+            raise ValueError("Unsupported sampler. Choose 'eryn', 'pocomc', or 'dynesty'.")
 
     def _run_eryn(self):
         """Run inference using the Eryn sampler."""
@@ -181,10 +194,26 @@ class LVKinference:
                 raise FileNotFoundError(f"File {out_file} does not exist.")
             with open(out_file, "rb") as f:
                 data = pickle.load(f)
+            if "logz" in data and data["logz"] is not None:
+                self._log_evidence = float(data["logz"])
+            if "logzerr" in data and data["logzerr"] is not None:
+                self._log_evidence_err = float(data["logzerr"])
             samples = data['samples']
             return samples
+        elif self.sampler_name == "dynesty":
+            out_file = f"{self.common['save_dir']}/chains/DYNESTY_{self.common['TAG']}_dynesty.pkl"
+            print(f"Loading samples from {out_file}")
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            if "logz" in data and data["logz"] is not None:
+                self._log_evidence = float(data["logz"])
+            if "logzerr" in data and data["logzerr"] is not None:
+                self._log_evidence_err = float(data["logzerr"])
+            return data["samples"]
         else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+            raise ValueError("Unsupported sampler. Choose 'eryn', 'pocomc', or 'dynesty'.")
     
     def get_clean_chain(self, coords, ndim, temp=0):
         """ A silly function to get the clean parameter chains out from Eryn. 
@@ -222,9 +251,100 @@ class LVKinference:
                 bounds[str(key)] = (float(pr.minimum), float(pr.maximum))
         return Result(
             samples, names, injection=injection, sampler=self.sampler_name,
+            log_evidence=self._log_evidence,
+            log_evidence_err=self._log_evidence_err,
             priors=bounds or None,
             metadata={"tag": self.common.get("TAG"), "ndim": int(self.ndims)},
         )
+
+    def _run_dynesty(self):
+        """Run nested sampling using dynesty (provides posterior + log-evidence)."""
+        try:
+            import dynesty
+            from dynesty.utils import resample_equal
+        except ImportError as exc:
+            raise ImportError(
+                "dynesty is required for sampler_name='dynesty'. "
+                "Install it with `pip install dynesty`."
+            ) from exc
+
+        prior_list = [self.priors[key] for key in self.priors.keys()]
+
+        def prior_transform(u):
+            return np.array(
+                [float(pr.rescale(ui)) for pr, ui in zip(prior_list, u)],
+                dtype=float,
+            )
+
+        def loglike_scalar(theta):
+            val = self.loglikelihood(np.asarray(theta, dtype=float))
+            return float(np.asarray(val).reshape(-1)[0])
+
+        nlive = int(self.kwargs.get("nlive", 500))
+        dlogz = float(self.kwargs.get("dlogz", 0.1))
+        bound = self.kwargs.get("bound", "multi")
+        sample = self.kwargs.get("sample", "rwalk")
+        walks = int(self.kwargs.get("walks", 25))
+        maxcall = self.kwargs.get("maxcall", None)
+        maxiter = self.kwargs.get("maxiter", None)
+        seed = self.kwargs.get("seed", None)
+        rstate = np.random.default_rng(seed) if seed is not None else np.random.default_rng()
+
+        init_kw = dict(
+            nlive=nlive,
+            bound=bound,
+            sample=sample,
+            walks=walks,
+            periodic=self.periodic,
+            rstate=rstate,
+        )
+        try:
+            sampler = dynesty.NestedSampler(
+                loglike_scalar, prior_transform, self.ndims, **init_kw
+            )
+        except TypeError:
+            # Older dynesty expects numpy.random.RandomState
+            init_kw["rstate"] = np.random.RandomState(seed)
+            sampler = dynesty.NestedSampler(
+                loglike_scalar, prior_transform, self.ndims, **init_kw
+            )
+
+        print("> Running dynesty nested sampling...")
+        run_kw = dict(dlogz=dlogz, print_progress=self.kwargs.get("print_progress", False))
+        if maxcall is not None:
+            run_kw["maxcall"] = int(maxcall)
+        if maxiter is not None:
+            run_kw["maxiter"] = int(maxiter)
+        sampler.run_nested(**run_kw)
+        res = sampler.results
+
+        logz = float(res.logz[-1])
+        logzerr = float(res.logzerr[-1])
+        self._log_evidence = logz
+        self._log_evidence_err = logzerr
+
+        weights = np.exp(res.logwt - logz)
+        weights /= np.sum(weights)
+        try:
+            samples = resample_equal(res.samples, weights, rstate=rstate)
+        except TypeError:
+            samples = resample_equal(res.samples, weights)
+
+        chains_dir = os.path.join(self.common["save_dir"], "chains")
+        os.makedirs(chains_dir, exist_ok=True)
+        out_file = f"{self.common['save_dir']}/chains/DYNESTY_{self.common['TAG']}_dynesty.pkl"
+        with open(out_file, "wb") as f:
+            pickle.dump(
+                {
+                    "samples": samples,
+                    "logl": res.logl,
+                    "logwt": res.logwt,
+                    "logz": logz,
+                    "logzerr": logzerr,
+                },
+                f,
+            )
+        print(f"> dynesty sampling finished (ln Z = {logz:.3f} +/- {logzerr:.3f}). Output at: {out_file}")
 
     def _run_pocomc(self):
         """Run inference using the POCOMC sampler."""
@@ -255,10 +375,29 @@ class LVKinference:
         print("> Running POCOMC sampling...")
         sampler.run(n_total=n_total)
         samples, logl, logp = sampler.posterior(resample=True)
+        logz = logzerr = None
+        if hasattr(sampler, "evidence"):
+            try:
+                logz, logzerr = sampler.evidence()
+                self._log_evidence = float(logz)
+                self._log_evidence_err = float(logzerr)
+            except Exception:
+                logz = logzerr = None
 
+        chains_dir = os.path.join(self.common["save_dir"], "chains")
+        os.makedirs(chains_dir, exist_ok=True)
         out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
         with open(out_file, "wb") as f:
-            pickle.dump({'samples': samples, 'logl': logl, 'logp': logp}, f)
+            pickle.dump(
+                {
+                    "samples": samples,
+                    "logl": logl,
+                    "logp": logp,
+                    "logz": logz,
+                    "logzerr": logzerr,
+                },
+                f,
+            )
 
         print(f"> POCOMC sampling finished. Output at: {out_file}")
 
@@ -293,6 +432,8 @@ class DataInference:
         self.noise_priors = noise_priors
         self.common = common_params
         self.kwargs = sampler_kwargs or {}
+        self._log_evidence: Optional[float] = None
+        self._log_evidence_err: Optional[float] = None
         # Default POCOMC kwargs if not provided
         if sampler_name.lower() == "pocomc":
             self.kwargs.setdefault("n_total", 20000)
@@ -394,10 +535,26 @@ class DataInference:
                 raise FileNotFoundError(f"File {out_file} does not exist.")
             with open(out_file, "rb") as f:
                 data = pickle.load(f)
+            if "logz" in data and data["logz"] is not None:
+                self._log_evidence = float(data["logz"])
+            if "logzerr" in data and data["logzerr"] is not None:
+                self._log_evidence_err = float(data["logzerr"])
             samples = data['samples']
             return samples
+        elif self.sampler_name == "dynesty":
+            out_file = f"{self.common['save_dir']}/chains/DYNESTY_{self.common['TAG']}_dynesty.pkl"
+            print(f"Loading samples from {out_file}")
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            if "logz" in data and data["logz"] is not None:
+                self._log_evidence = float(data["logz"])
+            if "logzerr" in data and data["logzerr"] is not None:
+                self._log_evidence_err = float(data["logzerr"])
+            return data["samples"]
         else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+            raise ValueError("Unsupported sampler. Choose 'eryn', 'pocomc', or 'dynesty'.")
     
     def get_clean_chain(self, coords, ndim, temp=0):
         """ A silly function to get the clean parameter chains out from Eryn. 

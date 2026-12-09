@@ -10,12 +10,24 @@ from .heterodyne import (
     InterpolatedWaveformTemplate,
     heterodyne_bin_edges,
 )
+from .time_domain import (
+    TDGWLikelihoods,
+    TDLogLike,
+    fit_td_hyperbolic_shape,
+    hyperbolic_block_logpdf,
+    log_kve,
+)
 from .time_marg import ZoomFFTTimeMarginalizer
 from .wavelet import WaveletLikelihood
 
 __all__ = [
     "BaseLikelihood",
     "GWLikelihoods",
+    "TDGWLikelihoods",
+    "TDLogLike",
+    "hyperbolic_block_logpdf",
+    "fit_td_hyperbolic_shape",
+    "log_kve",
     "HeterodyneLikelihood",
     "HeterodynedHyperbolicLikelihood",
     "InterpolatedWaveformTemplate",
