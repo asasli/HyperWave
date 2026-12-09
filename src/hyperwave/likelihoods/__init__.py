@@ -10,6 +10,7 @@ from .heterodyne import (
     InterpolatedWaveformTemplate,
     heterodyne_bin_edges,
 )
+from .time_marg import ZoomFFTTimeMarginalizer
 from .wavelet import WaveletLikelihood
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     "HeterodynedHyperbolicLikelihood",
     "InterpolatedWaveformTemplate",
     "heterodyne_bin_edges",
+    "ZoomFFTTimeMarginalizer",
     "LogLike",
     "loglike",
     "gpu_backend_available",
