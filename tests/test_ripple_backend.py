@@ -220,7 +220,8 @@ def test_template_ripple_projection_and_batch_independence(segment, bbh_theta, b
     rip_batch = rip_tmpl.make_injections_to_ifo_batch(batch_thetas)
 
     assert rip_batch.shape == lal_batch.shape
-    np.testing.assert_allclose(rip_batch[0], rip_batch[2], rtol=0.0, atol=0.0)
+    # XLA SIMD/FMA lane vectorization across batch rows can differ by a few ULPs (~1e-14 rel).
+    np.testing.assert_allclose(rip_batch[0], rip_batch[2], rtol=1e-12, atol=0.0)
     for row in range(2):
         for ifo_idx in range(len(segment["detectors"])):
             assert _mismatch(lal_batch[row, ifo_idx], rip_batch[row, ifo_idx]) < 1e-6
