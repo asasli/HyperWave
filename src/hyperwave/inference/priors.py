@@ -85,3 +85,123 @@ def wrapper_for_pocomc(bilby_prior, name="bilby_eryn_wrapper"):
     prior_dist.support = support
     
     return prior_dist
+
+
+def per_detector_noise_priors(
+    ifo_names,
+    nsegs: int = 1,
+    alpha_range=(0.0, 30.0),
+    delta_range=(0.0, 30.0),
+    ratio_range=(0.0, 30.0),
+    classic: bool = True,
+):
+    """Build ordered Bilby priors for ``shape_per_detector=True`` likelihoods.
+
+    Column ordering matches ``GWLikelihoods`` and ``TDGWLikelihoods`` in
+    segment-major order:
+    ``alpha_{ifo}_{seg}`` for ``seg in 0..nsegs-1``, ``ifo in ifo_names``,
+    followed by ``delta_{ifo}_{seg}`` (when ``classic=True``) or
+    ``ratio_{ifo}_{seg}`` (when ``classic=False``).
+    """
+    import bilby
+
+    ifo_names = [str(d) for d in ifo_names]
+    nsegs = int(nsegs)
+    a_lo, a_hi = float(alpha_range[0]), float(alpha_range[1])
+    t_lo, t_hi = (
+        (float(delta_range[0]), float(delta_range[1]))
+        if classic
+        else (float(ratio_range[0]), float(ratio_range[1]))
+    )
+    tail_prefix = "delta" if classic else "ratio"
+    tail_tex = r"\delta" if classic else r"r"
+
+    priors = {}
+    for seg in range(nsegs):
+        for ifo in ifo_names:
+            key = f"alpha_{ifo}_{seg}"
+            priors[key] = bilby.core.prior.Uniform(
+                minimum=a_lo,
+                maximum=a_hi,
+                name=key,
+                latex_label=rf"$\alpha_{{\mathrm{{{ifo}}},{seg}}}$",
+            )
+    for seg in range(nsegs):
+        for ifo in ifo_names:
+            key = f"{tail_prefix}_{ifo}_{seg}"
+            priors[key] = bilby.core.prior.Uniform(
+                minimum=t_lo,
+                maximum=t_hi,
+                name=key,
+                latex_label=rf"${tail_tex}_{{\mathrm{{{ifo}}},{seg}}}$",
+            )
+    return priors
+
+
+def td_noise_priors(
+    ifo_names=None,
+    nsegs: int = 1,
+    ddims: bool = True,
+    shape_per_detector: bool = False,
+    alpha_range=(0.0, 30.0),
+    delta_range=(0.0, 30.0),
+    ratio_range=(0.0, 30.0),
+    classic: bool = True,
+):
+    """Build ordered Bilby noise-shape priors for :class:`TDGWLikelihoods`.
+
+    Matches the exact parameter column ordering of ``hyperbolic_classic``
+    (``classic=True``) and ``hyperbolic`` (``classic=False``) for shared or
+    per-detector shape parameters.
+    """
+    import bilby
+
+    if shape_per_detector:
+        if ifo_names is None:
+            raise ValueError("ifo_names is required when shape_per_detector=True.")
+        return per_detector_noise_priors(
+            ifo_names=ifo_names,
+            nsegs=nsegs,
+            alpha_range=alpha_range,
+            delta_range=delta_range,
+            ratio_range=ratio_range,
+            classic=classic,
+        )
+
+    nsegs = int(nsegs)
+    a_lo, a_hi = float(alpha_range[0]), float(alpha_range[1])
+    t_lo, t_hi = (
+        (float(delta_range[0]), float(delta_range[1]))
+        if classic
+        else (float(ratio_range[0]), float(ratio_range[1]))
+    )
+    tail_prefix = "delta" if classic else "ratio"
+    tail_tex = r"\delta" if classic else r"r"
+
+    priors = {}
+    if ddims:
+        for seg in range(nsegs):
+            key = f"alpha_{seg}"
+            priors[key] = bilby.core.prior.Uniform(
+                minimum=a_lo,
+                maximum=a_hi,
+                name=key,
+                latex_label=rf"$\alpha_{seg}$",
+            )
+    else:
+        priors["alpha"] = bilby.core.prior.Uniform(
+            minimum=a_lo,
+            maximum=a_hi,
+            name="alpha",
+            latex_label=r"$\alpha$",
+        )
+
+    for seg in range(nsegs):
+        key = f"{tail_prefix}_{seg}"
+        priors[key] = bilby.core.prior.Uniform(
+            minimum=t_lo,
+            maximum=t_hi,
+            name=key,
+            latex_label=rf"${tail_tex}_{seg}$",
+        )
+    return priors

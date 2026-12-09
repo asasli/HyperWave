@@ -27,6 +27,9 @@ from .style import DATA_COLOR, SIGNAL_COLOR, apply_style, style_axes
 
 def _perform_injection_td(template_obj, params, detector_idx=0):
     """Generate time-domain signal for a given detector and parameter set."""
+    if getattr(template_obj, "is_time_domain", False):
+        wf_params = np.asarray(params, dtype=float)[: len(template_obj.parameters)]
+        return template_obj.make_injections_to_ifo_batch(wf_params[None, :])[0, detector_idx]
     return template_obj.signal_td(
         template_obj.make_injections_to_ifo_without_mask(detector_idx, params)
     )
@@ -44,17 +47,29 @@ def reconstruct_td_waveforms(
     n_jobs=32,
     random_seed=None,
 ):
-    """Reconstruct time-domain waveforms from posterior samples."""
+    """Reconstruct time-domain waveforms from posterior samples.
+
+    For time-domain templates (:class:`TDTemplate` / :class:`TDGW`), generates
+    waveforms directly in the time domain with zero FFTs via the batched API
+    and automatically strips trailing noise-shape columns when present.
+    """
     if random_seed is not None:
         np.random.seed(random_seed)
-    
+
+    samples = np.atleast_2d(np.asarray(samples, dtype=float))
     idxs = np.random.randint(0, samples.shape[0], num_samples)
-    
+
+    if getattr(template_obj, "is_time_domain", False):
+        n_wf = len(template_obj.parameters)
+        chosen = samples[idxs, :n_wf]
+        batch = template_obj.make_injections_to_ifo_batch(chosen)
+        return np.asarray(batch[:, detector_idx, :], dtype=float)
+
     reconstructions = Parallel(n_jobs=n_jobs)(
         delayed(_perform_injection_td)(template_obj, samples[idx], detector_idx)
         for idx in idxs
     )
-    
+
     return np.array(reconstructions)
 
 

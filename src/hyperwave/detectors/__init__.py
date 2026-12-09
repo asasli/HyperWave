@@ -15,14 +15,27 @@ Instrument-specific layers: :mod:`~hyperwave.detectors.lvk`,
 :mod:`~hyperwave.detectors.lisa`.
 """
 
-from . import conditioning, data, geometry, lisa, lvk, psd, strain, waveforms
+from . import conditioning, data, geometry, lisa, lvk, psd, strain, waveforms, whitening
 from .calibration import SplineCalibration, make_calibration_bank
 from .conditioning import condition_band, find_spectral_lines, whiteness_report
 from .data import Interferometer, InterferometerList
 from .geometry import Detector
 from .psd import PowerSpectralDensity
 from .strain import StrainData
-from .waveforms import Template, WaveletTemplate
+from .waveforms import (
+    LALTDWaveform,
+    TDTemplate,
+    Template,
+    WaveletTemplate,
+    fractional_delay_taps,
+)
+from .whitening import (
+    ARWhitener,
+    ToeplitzWhitener,
+    acf_from_psd,
+    acf_from_timeseries,
+    levinson_durbin,
+)
 
 __all__ = [
     "Detector",
@@ -31,7 +44,15 @@ __all__ = [
     "Interferometer",
     "InterferometerList",
     "Template",
+    "TDTemplate",
+    "LALTDWaveform",
+    "fractional_delay_taps",
     "WaveletTemplate",
+    "ARWhitener",
+    "ToeplitzWhitener",
+    "acf_from_psd",
+    "acf_from_timeseries",
+    "levinson_durbin",
     "SplineCalibration",
     "make_calibration_bank",
     "conditioning",
@@ -43,6 +64,7 @@ __all__ = [
     "strain",
     "data",
     "waveforms",
+    "whitening",
     "lvk",
     "lisa",
 ]

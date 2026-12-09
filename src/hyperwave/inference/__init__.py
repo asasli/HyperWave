@@ -1,6 +1,7 @@
 """Inference helpers for HyperWave."""
 
 from .convergence import WaveletConvergenceStopping
+from .priors import per_detector_noise_priors, td_noise_priors
 
 try:
     from .sampling import DataInference, LVKinference
@@ -61,6 +62,8 @@ __all__ = [
     "LVKinference",
     "InferenceRunner",
     "DataInference",
+    "per_detector_noise_priors",
+    "td_noise_priors",
     "FastJumpInference",
     "FastJumpModel",
     "FastJumpResult",
