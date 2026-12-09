@@ -1,5 +1,11 @@
 """Inference helpers for HyperWave."""
 
+from .blackjax_ns import (
+    BlackJAXNSResult,
+    UnitHypercubePriorTransform,
+    blackjax_ns_available,
+    run_blackjax_ns,
+)
 from .convergence import WaveletConvergenceStopping
 
 try:
@@ -61,6 +67,10 @@ __all__ = [
     "LVKinference",
     "InferenceRunner",
     "DataInference",
+    "BlackJAXNSResult",
+    "UnitHypercubePriorTransform",
+    "blackjax_ns_available",
+    "run_blackjax_ns",
     "FastJumpInference",
     "FastJumpModel",
     "FastJumpResult",

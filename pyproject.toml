@@ -41,6 +41,7 @@ dependencies = [
 [project.optional-dependencies]
 plot = ["corner>=2.2", "chainconsumer>=0.33"]
 sampling = ["pocomc>=0.2"]
+ns = ["blackjax>=1.2", "jax>=0.8.2"]
 flows = ["pocomc>=1.2", "torch>=2.0"]
 lisa = ["lisaanalysistools>=1.2.8"]
 gpu = ["cupy-cuda12x>=13.0"]

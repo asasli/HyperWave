@@ -6,13 +6,18 @@ from typing import Callable, Dict, Optional
 
 import bilby
 import numpy as np
-from eryn.backends import HDFBackend
-from eryn.ensemble import EnsembleSampler
-from eryn.prior import ProbDistContainer
-from eryn.state import State
 
-# imports for Eryn
+# imports for Eryn (optional so pocomc / blackjax-ns work without eryn installed)
+from .blackjax_ns import blackjax_ns_available, run_blackjax_ns
 from .priors import wrapper_for_eryn, wrapper_for_pocomc
+
+try:
+    from eryn.backends import HDFBackend
+    from eryn.ensemble import EnsembleSampler
+    from eryn.prior import ProbDistContainer
+    from eryn.state import State
+except ImportError:
+    HDFBackend = EnsembleSampler = ProbDistContainer = State = None
 
 try:
     import pocomc as pc
@@ -20,22 +25,100 @@ except ImportError:
     warnings.warn("POCOMC is not installed. Please install it to use the POCOMC sampler.", ImportWarning)
     pc = None
 
+_BLACKJAX_NS_ALIASES = frozenset({
+    "blackjax-ns",
+    "blackjax_ns",
+    "blackjax",
+    "ns-aw",
+    "ns_aw",
+    "blackjax-nss",
+    "blackjax_nss",
+    "nss",
+})
+
+
+def _is_blackjax_ns(name: str) -> bool:
+    return name.lower().strip() in _BLACKJAX_NS_ALIASES
+
+
+def _default_blackjax_method(name: str) -> str:
+    n = name.lower().strip().replace("-", "_")
+    if n in ("blackjax_nss", "nss"):
+        return "nss"
+    return "acceptance_walk"
+
+
+def _eryn_thermodynamic_evidence(backend_file: str, discard: int = 0) -> tuple[float, float]:
+    """Compute thermodynamic-integration evidence ``(logZ, logZ_err)`` from an Eryn HDF5 file.
+
+    Uses ``ln Z = integral_0^1 <ln L>_beta d(beta)`` evaluated via the
+    trapezoidal rule across inverse temperatures ``betas`` stored in the
+    parallel-tempered Eryn backend.
+    """
+    if HDFBackend is None:
+        raise ImportError("Eryn is not installed; cannot load Eryn HDF5 backend.")
+    if not os.path.exists(backend_file):
+        raise FileNotFoundError(f"File {backend_file} does not exist.")
+    backend = HDFBackend(backend_file)
+    betas = np.asarray(backend.get_betas(discard=discard), dtype=float)
+    logl = np.asarray(backend.get_log_like(discard=discard), dtype=float)
+    if betas.ndim == 2:
+        beta_vec = np.nanmean(betas, axis=0)
+    else:
+        beta_vec = betas.reshape(-1)
+    if beta_vec.size < 2:
+        raise ValueError(
+            "Thermodynamic integration requires at least 2 temperatures (ntemps >= 2)."
+        )
+    if logl.ndim == 3:
+        mean_per_step = np.nanmean(logl, axis=2)  # (nsteps, ntemps)
+        mean_ll = np.nanmean(mean_per_step, axis=0)
+        n_steps = max(mean_per_step.shape[0], 1)
+        se_ll = (
+            np.nanstd(mean_per_step, axis=0, ddof=1) / np.sqrt(n_steps)
+            if n_steps > 1
+            else np.zeros_like(mean_ll)
+        )
+    elif logl.ndim == 2:
+        mean_ll = np.nanmean(logl, axis=0)
+        se_ll = np.nanstd(logl, axis=0, ddof=1) / np.sqrt(max(logl.shape[0], 1))
+    else:
+        raise ValueError(f"Unexpected Eryn log_like shape {logl.shape} for TI evidence.")
+
+    order = np.argsort(beta_vec)
+    b = beta_vec[order]
+    m = mean_ll[order]
+    s = se_ll[order]
+
+    trapz_fn = getattr(np, "trapezoid", getattr(np, "trapz", None))
+    logz = float(trapz_fn(m, b))
+    db = np.diff(b)
+    w = np.zeros_like(b)
+    w[0] = 0.5 * db[0]
+    w[-1] = 0.5 * db[-1]
+    if b.size > 2:
+        w[1:-1] = 0.5 * (db[:-1] + db[1:])
+    logz_err = float(np.sqrt(np.sum((w * s) ** 2)))
+    return logz, logz_err
+
+
 class LVKinference:
     """
-    A unified inference runner supporting both Eryn and POCOMC samplers.
-    
+    A unified inference runner supporting Eryn, pocoMC, and blackjax-ns (NS-AW / NSS).
+
     Attributes
     ----------
     loglikelihood : Callable
         Log-likelihood function.
     sampler_name : str
-        Name of the sampler to use ("eryn" or "pocomc").
+        Name of the sampler to use (``"eryn"``, ``"pocomc"``, or ``"blackjax-ns"``
+        / ``"ns-aw"`` / ``"nss"``).
     priors : dict
         Dictionary of user-supplied priors.
     noise_priors : dict
         Dictionary of priors for noise-related parameters.
     common_params : dict
-        Dictionary of parameters common to both samplers (e.g., cmin, cmax, TAG, etc.).
+        Dictionary of parameters common to all samplers (e.g., save_dir, TAG, like).
     sampler_kwargs : dict
         Additional keyword arguments specific to the sampler.
     """
@@ -80,6 +163,8 @@ class LVKinference:
                 self.periodic = [int(p) for p in self.periodic]
 
     def _prepare_eryn_priors(self):
+        if ProbDistContainer is None:
+            raise ImportError("Eryn is not installed. Please install eryn to use the 'eryn' sampler.")
         priors_in = {i: wrapper_for_eryn(self.priors[key], str(key)) for i, key in enumerate(self.priors.keys())}
         priors = ProbDistContainer(priors_in)
         return priors
@@ -94,8 +179,12 @@ class LVKinference:
             self._run_eryn()
         elif self.sampler_name == "pocomc":
             self._run_pocomc()
+        elif _is_blackjax_ns(self.sampler_name):
+            self._run_blackjax_ns()
         else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+            raise ValueError(
+                "Unsupported sampler. Choose 'eryn', 'pocomc', or 'blackjax-ns' ('ns-aw' / 'nss')."
+            )
 
     def _run_eryn(self):
         """Run inference using the Eryn sampler."""
@@ -165,10 +254,9 @@ class LVKinference:
         print(f"> Eryn sampling finished. Output at: {backend.filename}")
     
     def get_samples(self, thin=2):
-        """Load the samples from the Eryn backend."""
+        """Load posterior samples from the configured sampler backend."""
         if self.sampler_name == "eryn":
             print(f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5")
-            # Ensure the chains directory exists
             if not os.path.exists(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"):
                 raise FileNotFoundError(f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist.")
             backend = HDFBackend(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5")
@@ -183,8 +271,56 @@ class LVKinference:
                 data = pickle.load(f)
             samples = data['samples']
             return samples
+        elif _is_blackjax_ns(self.sampler_name):
+            out_file = f"{self.common['save_dir']}/chains/BJNS_{self.common['TAG']}_blackjax_ns.pkl"
+            print(f"Loading samples from {out_file}")
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            return data["samples"]
         else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+            raise ValueError(
+                "Unsupported sampler. Choose 'eryn', 'pocomc', or 'blackjax-ns' ('ns-aw' / 'nss')."
+            )
+
+    def get_evidence(self, discard: int = 0) -> tuple[float, float]:
+        """Return ``(log_evidence, log_evidence_err)`` for the configured sampler.
+
+        - ``blackjax-ns``: Skilling nested-sampling evidence from Monte Carlo
+          volume realizations (``blackjax.ns.utils.log_weights``).
+        - ``pocomc``: SMC evidence saved during :meth:`_run_pocomc`.
+        - ``eryn``: Thermodynamic integration across parallel-tempered chains.
+        """
+        if _is_blackjax_ns(self.sampler_name):
+            res = getattr(self, "_last_blackjax_result", None)
+            if res is not None:
+                return float(res.log_evidence), float(res.log_evidence_err)
+            out_file = f"{self.common['save_dir']}/chains/BJNS_{self.common['TAG']}_blackjax_ns.pkl"
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            return float(data["log_evidence"]), float(data["log_evidence_err"])
+        elif self.sampler_name == "pocomc":
+            out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            if data.get("log_evidence") is None:
+                raise RuntimeError(
+                    "Saved pocoMC output does not contain evidence; re-run with a pocoMC "
+                    "version exposing sampler.evidence()."
+                )
+            return float(data["log_evidence"]), float(data.get("log_evidence_err", np.nan))
+        elif self.sampler_name == "eryn":
+            backend_file = f"{self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5"
+            return _eryn_thermodynamic_evidence(backend_file, discard=discard)
+        else:
+            raise ValueError(
+                "Unsupported sampler. Choose 'eryn', 'pocomc', or 'blackjax-ns' ('ns-aw' / 'nss')."
+            )
     
     def get_clean_chain(self, coords, ndim, temp=0):
         """ A silly function to get the clean parameter chains out from Eryn. 
@@ -220,10 +356,74 @@ class LVKinference:
             pr = self.priors[key]
             if hasattr(pr, "minimum") and hasattr(pr, "maximum"):
                 bounds[str(key)] = (float(pr.minimum), float(pr.maximum))
+        log_evidence = None
+        log_evidence_err = None
+        try:
+            log_evidence, log_evidence_err = self.get_evidence()
+        except Exception:
+            pass
+        metadata = {"tag": self.common.get("TAG"), "ndim": int(self.ndims)}
+        if _is_blackjax_ns(self.sampler_name):
+            res = getattr(self, "_last_blackjax_result", None)
+            if res is not None:
+                metadata.update({
+                    "method": res.method,
+                    "ess": float(res.ess),
+                    "n_iterations": int(res.n_iterations),
+                    "n_likelihood_calls": int(res.n_likelihood_calls),
+                    "wall_time": float(res.wall_time),
+                })
         return Result(
-            samples, names, injection=injection, sampler=self.sampler_name,
+            samples, names, injection=injection,
+            log_evidence=log_evidence, log_evidence_err=log_evidence_err,
+            sampler=self.sampler_name,
             priors=bounds or None,
-            metadata={"tag": self.common.get("TAG"), "ndim": int(self.ndims)},
+            metadata=metadata,
+        )
+
+    def _run_blackjax_ns(self):
+        """Run inference using ``blackjax-ns`` (batched Acceptance Walk or NSS)."""
+        if not blackjax_ns_available():
+            raise ImportError(
+                "blackjax-ns requires 'jax' and 'blackjax' (with blackjax.ns). "
+                "Install them with `pip install 'hyperwave[ns]'`."
+            )
+        kw = dict(self.kwargs)
+        method = kw.pop("method", _default_blackjax_method(self.sampler_name))
+        res = run_blackjax_ns(
+            self.loglikelihood,
+            self.priors,
+            method=method,
+            periodic=self.periodic,
+            **kw,
+        )
+        self._last_blackjax_result = res
+
+        chains_dir = os.path.join(self.common["save_dir"], "chains")
+        os.makedirs(chains_dir, exist_ok=True)
+        out_file = os.path.join(chains_dir, f"BJNS_{self.common['TAG']}_blackjax_ns.pkl")
+        with open(out_file, "wb") as f:
+            pickle.dump({
+                "samples": res.samples,
+                "logl": res.logl,
+                "logp": res.logp,
+                "logw": res.logw,
+                "log_evidence": res.log_evidence,
+                "log_evidence_err": res.log_evidence_err,
+                "ess": res.ess,
+                "dead_samples": res.dead_samples,
+                "dead_logl": res.dead_logl,
+                "dead_logl_birth": res.dead_logl_birth,
+                "dead_logw": res.dead_logw,
+                "method": res.method,
+                "n_iterations": res.n_iterations,
+                "n_likelihood_calls": res.n_likelihood_calls,
+                "wall_time": res.wall_time,
+                "parameter_names": res.parameter_names,
+            }, f)
+        print(
+            f"> blackjax-ns sampling finished. logZ = {res.log_evidence:.4f} +/- "
+            f"{res.log_evidence_err:.4f}. Output at: {out_file}"
         )
 
     def _run_pocomc(self):
@@ -255,10 +455,22 @@ class LVKinference:
         print("> Running POCOMC sampling...")
         sampler.run(n_total=n_total)
         samples, logl, logp = sampler.posterior(resample=True)
+        logz, logz_err = None, None
+        if hasattr(sampler, "evidence"):
+            try:
+                logz, logz_err = sampler.evidence()
+                logz, logz_err = float(logz), float(logz_err)
+            except Exception:
+                logz, logz_err = None, None
 
+        chains_dir = os.path.join(self.common["save_dir"], "chains")
+        os.makedirs(chains_dir, exist_ok=True)
         out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
         with open(out_file, "wb") as f:
-            pickle.dump({'samples': samples, 'logl': logl, 'logp': logp}, f)
+            pickle.dump({
+                'samples': samples, 'logl': logl, 'logp': logp,
+                'log_evidence': logz, 'log_evidence_err': logz_err,
+            }, f)
 
         print(f"> POCOMC sampling finished. Output at: {out_file}")
 
@@ -302,15 +514,16 @@ class DataInference:
         self.periodic = periodic
         self.workers = int(workers) if workers is not None else 32
         self.ndims = len(self.noise_priors)
-        self.eryn_priors = self._prepare_eryn_priors()
-        
-        # Prepare POCOMC priors on demand
-        if self.sampler_name == "pocomc":
+        if self.sampler_name == "eryn":
+            self.eryn_priors = self._prepare_eryn_priors()
+        elif self.sampler_name == "pocomc":
             if pc is None:
                 raise ImportError("POCOMC is not installed. Please install it to use the POCOMC sampler.")
             self.poco_priors = self._prepare_pocomc_priors()
 
     def _prepare_eryn_priors(self):
+        if ProbDistContainer is None:
+            raise ImportError("Eryn is not installed. Please install eryn to use the 'eryn' sampler.")
         priors_in = {i: wrapper_for_eryn(self.noise_priors[key], str(key)) for i, key in enumerate(self.noise_priors.keys())}
         priors = ProbDistContainer(priors_in)
         return priors
@@ -324,8 +537,12 @@ class DataInference:
             self._run_eryn()
         elif self.sampler_name == "pocomc":
             self._run_pocomc()
+        elif _is_blackjax_ns(self.sampler_name):
+            self._run_blackjax_ns()
         else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+            raise ValueError(
+                "Unsupported sampler. Choose 'eryn', 'pocomc', or 'blackjax-ns' ('ns-aw' / 'nss')."
+            )
 
     def _run_eryn(self):
         """Run inference using the Eryn sampler."""
@@ -381,7 +598,6 @@ class DataInference:
         """Load the samples from the sampler backend."""
         if self.sampler_name == "eryn":
             print(f"Loading samples from {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5")
-            # Ensure the chains directory exists
             if not os.path.exists(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5"):
                 raise FileNotFoundError(f"File {self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5 does not exist.")
             backend = HDFBackend(self.common["save_dir"] + f"/chains/{self.common['TAG']}_eryn.h5")
@@ -396,8 +612,92 @@ class DataInference:
                 data = pickle.load(f)
             samples = data['samples']
             return samples
+        elif _is_blackjax_ns(self.sampler_name):
+            out_file = f"{self.common['save_dir']}/chains/BJNS_{self.common['TAG']}_blackjax_ns.pkl"
+            print(f"Loading samples from {out_file}")
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            return data["samples"]
         else:
-            raise ValueError("Unsupported sampler. Choose 'eryn' or 'pocomc'.")
+            raise ValueError(
+                "Unsupported sampler. Choose 'eryn', 'pocomc', or 'blackjax-ns' ('ns-aw' / 'nss')."
+            )
+
+    def get_evidence(self, discard: int = 0) -> tuple[float, float]:
+        """Return ``(log_evidence, log_evidence_err)`` for the configured sampler."""
+        if _is_blackjax_ns(self.sampler_name):
+            res = getattr(self, "_last_blackjax_result", None)
+            if res is not None:
+                return float(res.log_evidence), float(res.log_evidence_err)
+            out_file = f"{self.common['save_dir']}/chains/BJNS_{self.common['TAG']}_blackjax_ns.pkl"
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            return float(data["log_evidence"]), float(data["log_evidence_err"])
+        elif self.sampler_name == "pocomc":
+            out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            if data.get("log_evidence") is None:
+                raise RuntimeError("Saved pocoMC output does not contain evidence.")
+            return float(data["log_evidence"]), float(data.get("log_evidence_err", np.nan))
+        elif self.sampler_name == "eryn":
+            backend_file = f"{self.common['save_dir']}/chains/{self.common['TAG']}_eryn.h5"
+            return _eryn_thermodynamic_evidence(backend_file, discard=discard)
+        else:
+            raise ValueError(
+                "Unsupported sampler. Choose 'eryn', 'pocomc', or 'blackjax-ns' ('ns-aw' / 'nss')."
+            )
+
+    def _run_blackjax_ns(self):
+        """Run noise-only inference using ``blackjax-ns`` (NS-AW or NSS)."""
+        if not blackjax_ns_available():
+            raise ImportError(
+                "blackjax-ns requires 'jax' and 'blackjax' (with blackjax.ns). "
+                "Install them with `pip install 'hyperwave[ns]'`."
+            )
+        kw = dict(self.kwargs)
+        method = kw.pop("method", _default_blackjax_method(self.sampler_name))
+        res = run_blackjax_ns(
+            self.loglikelihood,
+            self.noise_priors,
+            method=method,
+            periodic=self.periodic,
+            **kw,
+        )
+        self._last_blackjax_result = res
+
+        chains_dir = os.path.join(self.common["save_dir"], "chains")
+        os.makedirs(chains_dir, exist_ok=True)
+        out_file = os.path.join(chains_dir, f"BJNS_{self.common['TAG']}_blackjax_ns.pkl")
+        with open(out_file, "wb") as f:
+            pickle.dump({
+                "samples": res.samples,
+                "logl": res.logl,
+                "logp": res.logp,
+                "logw": res.logw,
+                "log_evidence": res.log_evidence,
+                "log_evidence_err": res.log_evidence_err,
+                "ess": res.ess,
+                "dead_samples": res.dead_samples,
+                "dead_logl": res.dead_logl,
+                "dead_logl_birth": res.dead_logl_birth,
+                "dead_logw": res.dead_logw,
+                "method": res.method,
+                "n_iterations": res.n_iterations,
+                "n_likelihood_calls": res.n_likelihood_calls,
+                "wall_time": res.wall_time,
+                "parameter_names": res.parameter_names,
+            }, f)
+        print(
+            f"> blackjax-ns sampling finished. logZ = {res.log_evidence:.4f} +/- "
+            f"{res.log_evidence_err:.4f}. Output at: {out_file}"
+        )
     
     def get_clean_chain(self, coords, ndim, temp=0):
         """ A silly function to get the clean parameter chains out from Eryn. 
@@ -489,12 +789,21 @@ class DataInference:
                 except Exception:
                     pass
 
+        logz, logz_err = None, None
+        if sampler is not None and hasattr(sampler, "evidence"):
+            try:
+                logz, logz_err = sampler.evidence()
+                logz, logz_err = float(logz), float(logz_err)
+            except Exception:
+                logz, logz_err = None, None
+
         chains_dir = os.path.join(self.common["save_dir"], "chains")
         os.makedirs(chains_dir, exist_ok=True)
         out_file = f"{self.common['save_dir']}/chains/POCO_{self.common['TAG']}_pocomc.pkl"
         with open(out_file, "wb") as f:
-            pickle.dump({'samples': samples, 'logl': logl, 'logp': logp}, f)
+            pickle.dump({
+                'samples': samples, 'logl': logl, 'logp': logp,
+                'log_evidence': logz, 'log_evidence_err': logz_err,
+            }, f)
 
         print(f"> POCOMC sampling finished. Output at: {out_file}")
-
-# TODO: ADD evidence calculation methods for both samplers
