@@ -300,7 +300,7 @@ def benchmark_event(name, cfg, synthetic=False, cache_dir=None):
         flush=True,
     )
     print(f"  shape_per_detector |hyb-ex|  : {err_pd:.3e} nat", flush=True)
-    print(f"  Phase-sweep max |bias| across [0, 0.488 ms] (hyperbolic):")
+    print("  Phase-sweep max |bias| across [0, 0.488 ms] (hyperbolic):")
     print(f"    Coarse 2/f_s (0.488 ms)    : {np.max(np.abs(err_coarse)):.4f} nat  "
           f"(p2p {np.ptp(err_coarse):.4f} nat)", flush=True)
     print(f"    Native 1/f_s (0.244 ms)    : {np.max(np.abs(err_native)):.4f} nat  "

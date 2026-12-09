@@ -139,7 +139,7 @@ def main():
                                  force_backend=args.force_backend)
     truth = truth_sampling()
     print(f"[setup] backend={getattr(template.wave_gen.backend, 'name', '?')}")
-    print(f"[setup] truth (sampling space): "
+    print("[setup] truth (sampling space): "
           + "  ".join(f"{n}={v:.6g}" for n, v in zip(SAMPLING_NAMES, truth)))
 
     sig = template.batch_eval(sampling_to_physical(truth[None]))[0, :2, :]  # A,E
@@ -179,10 +179,10 @@ def main():
     print(f"[timing] {nb} waveforms/iter -> {step_s:.2f} s/iter; "
           f"{total_iters} iters ~ {step_s*total_iters/3600:.1f} h", flush=True)
 
-    from eryn.prior import ProbDistContainer, uniform_dist
-    from eryn.ensemble import EnsembleSampler
-    from eryn.state import State
     from eryn.backends import HDFBackend
+    from eryn.ensemble import EnsembleSampler
+    from eryn.prior import ProbDistContainer, uniform_dist
+    from eryn.state import State
 
     priors = {"model_0": ProbDistContainer(
         {i: uniform_dist(lo[i], hi[i]) for i in range(11)})}

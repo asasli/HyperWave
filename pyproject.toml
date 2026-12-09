@@ -75,9 +75,9 @@ src = ["src", "tests"]
 extend-exclude = ["*.ipynb"]
 
 [tool.ruff.lint]
-# Default (E, F) plus import sorting. UP/B modernisation rules can be enabled
-# later; they add churn to code inherited from v1.
-extend-select = ["I"]
+# Pin classic (E4/E7/E9, F) plus import sorting so newer ruff releases do not
+# silently enable UP/C4/BLE/RUF churn on code inherited from v1.
+select = ["E4", "E7", "E9", "F", "I"]
 ignore = [
     "E741",  # ambiguous variable names (l1/L1 detector labels, etc.)
     "E712",  # `== True/False`: intentional element-wise numpy mask comparisons

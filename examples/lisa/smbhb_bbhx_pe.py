@@ -38,8 +38,8 @@ import time
 import numpy as np
 
 try:
-    from bbhx.waveformbuild import BBHWaveformFD
     from bbhx.utils.constants import YRSID_SI
+    from bbhx.waveformbuild import BBHWaveformFD
 except ImportError as exc:  # pragma: no cover - LISA env only
     raise SystemExit(
         "This example needs bbhx (`pip install bbhx`). It is intentionally kept "
@@ -74,7 +74,8 @@ def mc_q_to_m1_m2(Mc, q):
 
     Paper ``smbhb.get_m1_m2_from_chirp_and_eta``: eta = q/(1+q)^2.
     """
-    Mc = np.asarray(Mc, dtype=float); q = np.asarray(q, dtype=float)
+    Mc = np.asarray(Mc, dtype=float)
+    q = np.asarray(q, dtype=float)
     eta = q / (1.0 + q) ** 2
     Mtot = Mc * eta ** -0.6
     disc = np.sqrt(np.clip(1.0 - 4.0 * eta, 0.0, None))
@@ -325,7 +326,8 @@ def main():
     # the walkers at the truth, exactly the PI's gen_data_points_close_to_true.
     noise_start = [10.0] + [10.0] * args.nsegs          # alpha, delta_0..
     truth_full = np.array(truths + noise_start, dtype=float)
-    all_priors = dict(priors); all_priors.update(noise_priors)
+    all_priors = dict(priors)
+    all_priors.update(noise_priors)
     lo = np.array([all_priors[k].minimum for k in all_priors])
     hi = np.array([all_priors[k].maximum for k in all_priors])
 
@@ -349,7 +351,8 @@ def main():
         np.savez(os.path.join(args.outdir, f"lisa_smbhb_{sampler}_samples.npz"),
                  samples=samples, parameter_names=SMBHB_SAMPLING_NAMES, truths=truths, snr=snr, wall=wall)
         try:
-            import corner, matplotlib
+            import corner
+            import matplotlib
             matplotlib.use("Agg")
             fig = corner.corner(samples[:, :wfdims], labels=SMBHB_SAMPLING_NAMES, truths=truths)
             fig.savefig(os.path.join(args.outdir, f"lisa_smbhb_{sampler}_corner.png"), dpi=120)
