@@ -17,6 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from lisatools.sensitivity import AE1SensitivityMatrix, AET1SensitivityMatrix
+
+from ..whitening import ARWhitener, ToeplitzWhitener
 
 CLIGHT = 299_792_458.0
 LISA_ARM = 2.5e9                       # LISA arm length [m]
@@ -83,6 +86,77 @@ class LISANoise:
         """``(nchannels, nfreq)`` analytic AET PSD on the analysis grid."""
         return lisa_aet_psd(self.frequency_array, self.Sa, self.Si,
                             nchannels=len(self.channels))
+
+    def to_sensitivity_matrix(self, **sens_kwargs):
+        """Return the ``lisatools`` sensitivity matrix on ``self.frequency_array``."""
+        ch = tuple(str(c).upper() for c in self.channels)
+        if ch == ("A", "E"):
+            return AE1SensitivityMatrix(self.frequency_array, **sens_kwargs)
+        if ch == ("A", "E", "T"):
+            return AET1SensitivityMatrix(self.frequency_array, **sens_kwargs)
+        raise ValueError(
+            f"Unsupported LISA channels {ch!r}; expected ('A', 'E') or ('A', 'E', 'T')."
+        )
+
+    def build_td_whiteners(
+        self,
+        n_samples: int,
+        *,
+        order: int = 256,
+        method: str = "ar",
+        use_lisatools: bool = True,
+        nonfinite: str = "edge_clamp",
+        diagonal_jitter: float = 0.0,
+        **sens_kwargs,
+    ) -> list[ARWhitener | ToeplitzWhitener]:
+        """Construct per-channel time-domain whiteners for a LISA segment of ``n_samples``."""
+        fs = 1.0 / float(self.dt)
+        f_full = np.fft.rfftfreq(int(n_samples), float(self.dt))
+        nch = len(self.channels)
+        psd_full = np.zeros((nch, f_full.size), dtype=float)
+        if use_lisatools:
+            ch = tuple(str(c).upper() for c in self.channels)
+            if ch == ("A", "E"):
+                smat = AE1SensitivityMatrix(f_full[1:], **sens_kwargs)
+            elif ch == ("A", "E", "T"):
+                smat = AET1SensitivityMatrix(f_full[1:], **sens_kwargs)
+            else:
+                raise ValueError(f"Unsupported LISA channels {ch!r}.")
+            raw = smat.sens_mat
+            if hasattr(raw, "get"):
+                raw = raw.get()
+            psd_full[:, 1:] = np.asarray(raw, dtype=float)
+        else:
+            psd_full[:, 1:] = lisa_aet_psd(f_full[1:], self.Sa, self.Si, nchannels=nch)
+
+        m = str(method).lower()
+        whiteners = []
+        for c in range(nch):
+            if m == "ar":
+                whiteners.append(
+                    ARWhitener.from_psd(
+                        psd_full[c],
+                        sampling_frequency=fs,
+                        order=order,
+                        zero_dc_nyquist=True,
+                        nonfinite=nonfinite,
+                        diagonal_jitter=diagonal_jitter,
+                    )
+                )
+            elif m == "toeplitz":
+                whiteners.append(
+                    ToeplitzWhitener.from_psd(
+                        psd_full[c],
+                        sampling_frequency=fs,
+                        n_samples=int(n_samples),
+                        zero_dc_nyquist=True,
+                        nonfinite=nonfinite,
+                        diagonal_jitter=diagonal_jitter if diagonal_jitter > 0 else 1e-12,
+                    )
+                )
+            else:
+                raise ValueError(f"Unknown whitener method {method!r}; expected 'ar' or 'toeplitz'.")
+        return whiteners
 
     @classmethod
     def narrowband(cls, f0_hz, tobs_years=1.0, dt=15.0, buffer_bins=2000,
