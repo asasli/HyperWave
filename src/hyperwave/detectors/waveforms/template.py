@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...backends import get_array_backend, gpu_backend_available
 from ..geometry import get_detector
 from .base import INTRINSIC_PARAMETERS
 from .lal_backend import LALWaveform
@@ -68,10 +69,13 @@ class Template:
         n_jobs=1,
         gpu=False,
         torch_device=None,
+        jax_device=None,
+        x64=True,
         sequence=False,
     ):
-        # sequence=True (lal backend only): evaluate exactly at frequency_array,
-        # which may be sparse/non-uniform — used by the heterodyne likelihood.
+        # sequence=True (lal and ripple backends): evaluate exactly at
+        # frequency_array, which may be sparse/non-uniform — used by the
+        # heterodyne likelihood.
         self.sequence = bool(sequence)
         self.detector_names = [str(d) for d in detectors]
         self.detectors = [get_detector(name) for name in self.detector_names]
@@ -89,17 +93,34 @@ class Template:
         self.static_parameters = dict(static_parameters or {})
         self.trigger_time = trigger_time if trigger_time is not None else self.start_time
         self.n_jobs = int(n_jobs)
+        self._gpu = bool(gpu)
+        self._torch_device = torch_device
+        self._jax_device = jax_device
+        self._x64 = bool(x64)
 
         self.mask = (self.frequency_array >= self.minimum_frequency) & (
             self.frequency_array <= self.maximum_frequency
         )
         self._f_masked = self.frequency_array[self.mask]
+        self._gpu_backend = (
+            get_array_backend(gpu=True) if (self._gpu and gpu_backend_available()) else None
+        )
+        self._f_masked_dev = (
+            self._gpu_backend.asarray(self._f_masked, dtype=float)
+            if self._gpu_backend is not None
+            else None
+        )
 
-        self.backend_name = backend
-        self.backend = self._build_backend(backend, gpu, torch_device)
+        self.backend_name = str(backend).lower()
+        self.backend = self._build_backend(self.backend_name, self._gpu, torch_device, jax_device)
+
+    @property
+    def supports_device_batch(self) -> bool:
+        """``True`` when :meth:`make_injections_to_ifo_batch` can project directly on GPU."""
+        return self._gpu_backend is not None and self._gpu_backend.use_gpu
 
     # -- backend ----------------------------------------------------------
-    def _build_backend(self, backend, gpu, torch_device):
+    def _build_backend(self, backend, gpu, torch_device, jax_device=None):
         backend = str(backend).lower()
         if backend == "lal":
             return LALWaveform(
@@ -113,7 +134,9 @@ class Template:
             )
         if backend == "ml4gw":
             if self.sequence:
-                raise ValueError("sequence=True is only supported by the 'lal' backend.")
+                raise ValueError(
+                    "sequence=True is only supported by the 'lal' and 'ripple' backends."
+                )
             from .ml4gw_backend import ML4GWWaveform  # local import: optional dep
 
             right_pad = float(self.start_time + self.duration - self.trigger_time)
@@ -128,7 +151,23 @@ class Template:
                 gpu=gpu,
                 torch_device=torch_device,
             )
-        raise ValueError(f"Unknown waveform backend {backend!r}. Expected 'lal' or 'ml4gw'.")
+        if backend == "ripple":
+            from .ripple_backend import RippleWaveform  # local import: optional dep
+
+            return RippleWaveform(
+                self.frequency_array,
+                approximant=self.approximant,
+                reference_frequency=self.reference_frequency,
+                minimum_frequency=self.minimum_frequency,
+                maximum_frequency=self.maximum_frequency,
+                gpu=gpu,
+                jax_device=jax_device,
+                x64=self._x64,
+                sequence=self.sequence,
+            )
+        raise ValueError(
+            f"Unknown waveform backend {backend!r}. Expected 'lal', 'ml4gw', or 'ripple'."
+        )
 
     # -- parameter adapter ------------------------------------------------
     def _to_intrinsic(self, named):
@@ -190,7 +229,51 @@ class Template:
         return named, n
 
     # -- projection -------------------------------------------------------
-    def _project(self, hp, hc, named, masked=True):
+    def _project_arrays(self, hp_m, hc_m, f, named, *, on_device: bool = False):
+        """Project already-sliced ``(N, n_freq)`` polarisations onto detectors."""
+        ra = np.asarray(named["ra"], float)
+        dec = np.asarray(named["dec"], float)
+        psi = np.asarray(named["psi"], float)
+        n = hp_m.shape[0]
+        if "geocent_time" in named:
+            gps = np.asarray(named["geocent_time"], float)
+        else:
+            gps = np.full(n, float(self.trigger_time))
+
+        if on_device and self.supports_device_batch:
+            be = self._gpu_backend
+            xp = be.xp
+            hp_dev = be.asarray(hp_m)
+            hc_dev = be.asarray(hc_m)
+            f_dev = (
+                self._f_masked_dev
+                if f is self._f_masked
+                else be.asarray(f, dtype=float)
+            )
+            out = xp.empty((n, len(self.detectors), int(f_dev.shape[0])), dtype=hp_dev.dtype)
+            two_pi_f = (-2.0 * np.pi) * f_dev[None, :]
+            for j, det in enumerate(self.detectors):
+                fp, fc = det.antenna_response(ra, dec, psi, gps)
+                dt = (gps - self.start_time) + det.time_delay_from_geocenter(ra, dec, gps)
+                fp_dev = be.asarray(fp, dtype=hp_dev.real.dtype)[:, None]
+                fc_dev = be.asarray(fc, dtype=hp_dev.real.dtype)[:, None]
+                dt_dev = be.asarray(dt, dtype=float)[:, None]
+                signal = fp_dev * hp_dev + fc_dev * hc_dev
+                ang = two_pi_f * dt_dev
+                phase = xp.cos(ang) + 1j * xp.sin(ang)
+                out[:, j, :] = signal * phase.astype(hp_dev.dtype, copy=False)
+            return out
+
+        out = np.zeros((n, len(self.detectors), len(f)), dtype=complex)
+        for j, det in enumerate(self.detectors):
+            fp, fc = det.antenna_response(ra, dec, psi, gps)          # (N,)
+            dt = (gps - self.start_time) + det.time_delay_from_geocenter(ra, dec, gps)
+            signal = fp[:, None] * hp_m + fc[:, None] * hc_m          # (N, n_freq)
+            signal *= np.exp(-2j * np.pi * f[None, :] * dt[:, None])
+            out[:, j, :] = signal
+        return out
+
+    def _project(self, hp, hc, named, masked=True, *, on_device: bool = False):
         """Project ``(N, n_freq)`` polarisations onto detectors.
 
         Returns ``(N, n_ifo, n_freq)`` on the masked analysis grid (``masked=True``)
@@ -204,32 +287,26 @@ class Template:
             hp_m = hp
             hc_m = hc
             f = self.frequency_array
-
-        ra = np.asarray(named["ra"], float)
-        dec = np.asarray(named["dec"], float)
-        psi = np.asarray(named["psi"], float)
-        if "geocent_time" in named:
-            gps = np.asarray(named["geocent_time"], float)
-        else:
-            gps = np.full(hp.shape[0], float(self.trigger_time))
-
-        n = hp.shape[0]
-        out = np.zeros((n, len(self.detectors), len(f)), dtype=complex)
-        for j, det in enumerate(self.detectors):
-            fp, fc = det.antenna_response(ra, dec, psi, gps)          # (N,)
-            dt = (gps - self.start_time) + det.time_delay_from_geocenter(ra, dec, gps)
-            signal = fp[:, None] * hp_m + fc[:, None] * hc_m          # (N, n_freq)
-            signal *= np.exp(-2j * np.pi * f[None, :] * dt[:, None])
-            out[:, j, :] = signal
-        return out
+        return self._project_arrays(hp_m, hc_m, f, named, on_device=on_device)
 
     # -- public API -------------------------------------------------------
-    def make_injections_to_ifo_batch(self, thetas, masked=True):
-        """Batched projected waveforms, shape ``(N, n_ifo, n_freq[_masked])``."""
+    def make_injections_to_ifo_batch(self, thetas, masked=True, *, on_device: bool = False):
+        """Batched projected waveforms, shape ``(N, n_ifo, n_freq[_masked])``.
+
+        When ``on_device=True`` and this template was built with ``gpu=True``
+        on a CUDA host, polarisations stay on GPU (zero-copy via DLPack from
+        :class:`~hyperwave.detectors.waveforms.RippleWaveform`) and detector
+        projection runs directly in CuPy. By default (``on_device=False``), a
+        NumPy array is returned for full backward compatibility.
+        """
         named, _ = self._named_from_theta(thetas)
         intrinsic = self._to_intrinsic(named)
+        use_device = bool(on_device and self.supports_device_batch)
+        if masked and hasattr(self.backend, "polarizations_active"):
+            hp_m, hc_m = self.backend.polarizations_active(intrinsic, on_device=use_device)
+            return self._project_arrays(hp_m, hc_m, self._f_masked, named, on_device=use_device)
         hp, hc = self.backend.polarizations(intrinsic)
-        return self._project(hp, hc, named, masked=masked)
+        return self._project(hp, hc, named, masked=masked, on_device=use_device)
 
     def make_injections_to_ifo(self, gw_params):
         """Legacy single-vector path: returns ``{ifo_name: masked complex array}``."""

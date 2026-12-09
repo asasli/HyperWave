@@ -4,6 +4,7 @@
 * :class:`WaveformBackend` - backend interface.
 * :class:`LALWaveform` - default, direct-lalsimulation, bit-exact vs bilby.
 * :class:`ML4GWWaveform` - optional Torch/ml4gw batched backend (experimental).
+* :class:`RippleWaveform` - optional JAX/ripplegw batched CPU/GPU backend.
 * :class:`WaveletTemplate` - Morlet-Gabor wavelet signal model (waveform-agnostic).
 """
 
@@ -43,6 +44,7 @@ __all__ = [
     "component_masses",
     "normalize_intrinsic_batch",
     "ML4GWWaveform",
+    "RippleWaveform",
     # wavelets
     "WaveletTemplate",
     "morlet_gabor_fd",
@@ -56,9 +58,13 @@ __all__ = [
 
 
 def __getattr__(name):
-    # Lazy import so the optional ml4gw/torch deps are only needed on use.
+    # Lazy imports so optional ml4gw/torch and ripplegw/jax deps are only needed on use.
     if name == "ML4GWWaveform":
         from .ml4gw_backend import ML4GWWaveform
 
         return ML4GWWaveform
+    if name == "RippleWaveform":
+        from .ripple_backend import RippleWaveform
+
+        return RippleWaveform
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

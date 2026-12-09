@@ -33,6 +33,8 @@ class GW:
         waveform_backend="lal",
         gpu=False,
         torch_device=None,
+        jax_device=None,
+        x64=True,
         n_jobs=1,
     ):
         self.noise = noise
@@ -77,6 +79,8 @@ class GW:
             n_jobs=n_jobs,
             gpu=gpu,
             torch_device=torch_device,
+            jax_device=jax_device,
+            x64=x64,
         )
         self.waveform_backend = self.template.backend_name
 
@@ -86,6 +90,11 @@ class GW:
             else np.array(ifo.strain_data.frequency_domain_strain, copy=True)
             for ifo in self.ifos
         ]
+
+    @property
+    def supports_device_batch(self) -> bool:
+        """``True`` when :meth:`make_injections_to_ifo_batch` supports GPU-resident output."""
+        return self.template.supports_device_batch
 
     # -- frequency grids --------------------------------------------------
     def frequency_array(self):
@@ -144,9 +153,11 @@ class GW:
         return self.ifos
 
     # -- waveform generation ---------------------------------------------
-    def make_injections_to_ifo_batch(self, thetas):
+    def make_injections_to_ifo_batch(self, thetas, *, on_device: bool = False):
         """Batched, pure generation for the likelihood: ``(N, n_ifo, n_freq_masked)``."""
-        return self.template.make_injections_to_ifo_batch(thetas, masked=True)
+        return self.template.make_injections_to_ifo_batch(
+            thetas, masked=True, on_device=on_device
+        )
 
     def _inject_into_data(self, gw_params):
         """Add the projected signal to the stored strain (base + signal)."""

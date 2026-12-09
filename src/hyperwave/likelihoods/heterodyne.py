@@ -157,8 +157,7 @@ class HeterodyneLikelihood(BaseLikelihood):
         """Vectorised heterodyned logL for a batch ``theta`` of shape (N, ndim)."""
         xp = self.xp
         theta = self._ensure_2d(theta)
-        h_edge = self._waveform_edges(theta)            # (N, n_ifo, n_edges)
-        h_edge = xp.asarray(h_edge)
+        h_edge = self._backend.asarray(self._waveform_edges(theta))  # (N, n_ifo, n_edges)
         r = h_edge / self._h0e[None, :, :]
         rL, rR = r[..., :-1], r[..., 1:]
         r0 = 0.5 * (rL + rR)
@@ -201,6 +200,7 @@ class HeterodyneLikelihood(BaseLikelihood):
         f = np.asarray(f, dtype=float)
         edge_idx = heterodyne_bin_edges(f, chi=chi, eps=eps)
         f_edges = f[edge_idx]
+        edge_backend = low.backend_name if low.backend_name in ("lal", "ripple") else "lal"
         edge_template = Template(
             detectors=low.detector_names,
             frequency_array=f_edges,
@@ -213,12 +213,19 @@ class HeterodyneLikelihood(BaseLikelihood):
             approximant=low.approximant,
             parameters=low.parameters,
             static_parameters=low.static_parameters,
-            backend="lal",
+            backend=edge_backend,
             trigger_time=low.trigger_time,
+            gpu=bool(gpu or getattr(low, "_gpu", False)),
+            jax_device=getattr(low, "_jax_device", None),
+            x64=getattr(low, "_x64", True),
             sequence=True,
         )
 
+        use_device = bool(gpu and edge_template.supports_device_batch)
+
         def waveform_edges(thetas):
+            if use_device:
+                return edge_template.make_injections_to_ifo_batch(thetas, on_device=True)
             return np.asarray(edge_template.make_injections_to_ifo_batch(thetas))
 
         like = cls(data=data, f=f, psd=psd, ifos_list=ifos_list, h0=h0,
@@ -256,6 +263,7 @@ class InterpolatedWaveformTemplate:
         f = np.asarray(f, dtype=float)
         edge_idx = heterodyne_bin_edges(f, chi=chi, eps=eps)
         self.f_edges = f[edge_idx]
+        edge_backend = low.backend_name if low.backend_name in ("lal", "ripple") else "lal"
         self._edge_template = Template(
             detectors=low.detector_names, frequency_array=self.f_edges,
             sampling_rate=low.sampling_rate, duration=low.duration,
@@ -263,8 +271,12 @@ class InterpolatedWaveformTemplate:
             maximum_frequency=self.f_edges[-1],
             reference_frequency=low.reference_frequency,
             approximant=low.approximant, parameters=low.parameters,
-            static_parameters=low.static_parameters, backend="lal",
-            trigger_time=low.trigger_time, sequence=True,
+            static_parameters=low.static_parameters, backend=edge_backend,
+            trigger_time=low.trigger_time,
+            gpu=getattr(low, "_gpu", False),
+            jax_device=getattr(low, "_jax_device", None),
+            x64=getattr(low, "_x64", True),
+            sequence=True,
         )
         h0_edge = h0[:, edge_idx]
         tiny = 1e-3 * np.max(np.abs(h0), axis=1, keepdims=True)
@@ -506,6 +518,7 @@ class HeterodynedHyperbolicLikelihood(BaseLikelihood):
         f = np.asarray(f, dtype=float)
         like = cls(data=data, f=f, psd=psd, ifos_list=ifos_list, h0=h0,
                    waveform_edges=None, nsegs=nsegs, chi=chi, eps=eps, **kw)
+        edge_backend = low.backend_name if low.backend_name in ("lal", "ripple") else "lal"
         edge_template = Template(
             detectors=low.detector_names, frequency_array=like.f_edges,
             sampling_rate=low.sampling_rate, duration=low.duration,
@@ -513,8 +526,12 @@ class HeterodynedHyperbolicLikelihood(BaseLikelihood):
             maximum_frequency=like.f_edges[-1],
             reference_frequency=low.reference_frequency,
             approximant=low.approximant, parameters=low.parameters,
-            static_parameters=low.static_parameters, backend="lal",
-            trigger_time=low.trigger_time, sequence=True,
+            static_parameters=low.static_parameters, backend=edge_backend,
+            trigger_time=low.trigger_time,
+            gpu=getattr(low, "_gpu", False),
+            jax_device=getattr(low, "_jax_device", None),
+            x64=getattr(low, "_x64", True),
+            sequence=True,
         )
         like._waveform_edges = lambda th: np.asarray(
             edge_template.make_injections_to_ifo_batch(th))

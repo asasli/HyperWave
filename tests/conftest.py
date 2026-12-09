@@ -20,6 +20,9 @@ requires_bilby = pytest.mark.skipif(not _has("bilby"), reason="bilby not install
 requires_ml4gw = pytest.mark.skipif(
     not (_has("ml4gw") and _has("torch")), reason="ml4gw/torch not installed"
 )
+requires_ripple = pytest.mark.skipif(
+    not (_has("jax") and _has("ripplegw")), reason="jax/ripplegw not installed"
+)
 
 
 @pytest.fixture(scope="session")
