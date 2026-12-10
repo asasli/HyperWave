@@ -1137,6 +1137,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hyperwave.inference.LVKinference.get_evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        get_evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hyperwave.inference.LVKinference.get_clean_chain" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2771,6 +2782,17 @@
     <span class="md-ellipsis">
       
         get_samples
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.inference.LVKinference.get_evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        get_evidence
       
     </span>
   </a>
@@ -6084,7 +6106,7 @@ walker: <code>(ra, dec, psi, ellipticity)</code>. Returns a NumPy <code>(G,)</co
 
 
 
-        <p>A unified inference runner supporting both Eryn and POCOMC samplers.</p>
+        <p>A unified inference runner supporting Eryn, pocoMC, dynesty, and blackjax-ns (NS-AW / NSS).</p>
 
 
 <p><span class="doc-section-title">Attributes:</span></p>
@@ -6115,7 +6137,8 @@ walker: <code>(ra, dec, psi, ellipticity)</code>. Returns a NumPy <code>(G,)</co
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Name of the sampler to use ("eryn" or "pocomc").</p>
+                <p>Name of the sampler to use (<code>"eryn"</code>, <code>"pocomc"</code>, <code>"dynesty"</code>,
+or <code>"blackjax-ns"</code> / <code>"ns-aw"</code> / <code>"nss"</code>).</p>
               </div>
             </td>
           </tr>
@@ -6148,7 +6171,7 @@ walker: <code>(ra, dec, psi, ellipticity)</code>. Returns a NumPy <code>(G,)</co
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Dictionary of parameters common to both samplers (e.g., cmin, cmax, TAG, etc.).</p>
+                <p>Dictionary of parameters common to all samplers (e.g., save_dir, TAG, like).</p>
               </div>
             </td>
           </tr>
@@ -6216,7 +6239,32 @@ walker: <code>(ra, dec, psi, ellipticity)</code>. Returns a NumPy <code>(G,)</co
 
     <div class="doc doc-contents ">
 
-        <p>Load the samples from the Eryn backend.</p>
+        <p>Load posterior samples from the configured sampler backend.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="hyperwave.inference.LVKinference.get_evidence" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">get_evidence</span><span class="p">(</span><span class="n">discard</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span></code>
+
+</h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Return <code>(log_evidence, log_evidence_err)</code> for the configured sampler.</p>
+<ul>
+<li><code>blackjax-ns</code>: Skilling nested-sampling evidence from Monte Carlo
+  volume realizations (<code>blackjax.ns.utils.log_weights</code>).</li>
+<li><code>dynesty</code>: Nested-sampling evidence saved during :meth:<code>_run_dynesty</code>.</li>
+<li><code>pocomc</code>: SMC evidence saved during :meth:<code>_run_pocomc</code>.</li>
+<li><code>eryn</code>: Thermodynamic integration across parallel-tempered chains.</li>
+</ul>
 
 
     </div>
@@ -6234,7 +6282,7 @@ walker: <code>(ra, dec, psi, ellipticity)</code>. Returns a NumPy <code>(G,)</co
 
     <div class="doc doc-contents ">
 
-        <p>A silly function to get the clean parameter chains out from Eryn. 
+        <p>A silly function to get the clean parameter chains out from Eryn.
 In the future it will not be needed.</p>
 
 
