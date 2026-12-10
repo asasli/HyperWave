@@ -6106,7 +6106,7 @@ walker: <code>(ra, dec, psi, ellipticity)</code>. Returns a NumPy <code>(G,)</co
 
 
 
-        <p>A unified inference runner supporting Eryn, pocoMC, dynesty, and blackjax-ns (NS-AW / NSS).</p>
+        <p>A unified inference runner supporting Eryn, pocoMC, dynesty, factorized_is, and blackjax-ns.</p>
 
 
 <p><span class="doc-section-title">Attributes:</span></p>
@@ -6138,7 +6138,7 @@ walker: <code>(ra, dec, psi, ellipticity)</code>. Returns a NumPy <code>(G,)</co
             <td>
               <div class="doc-md-description">
                 <p>Name of the sampler to use (<code>"eryn"</code>, <code>"pocomc"</code>, <code>"dynesty"</code>,
-or <code>"blackjax-ns"</code> / <code>"ns-aw"</code> / <code>"nss"</code>).</p>
+<code>"factorized_is"</code>, or <code>"blackjax-ns"</code> / <code>"ns-aw"</code> / <code>"nss"</code>).</p>
               </div>
             </td>
           </tr>
@@ -6261,6 +6261,7 @@ or <code>"blackjax-ns"</code> / <code>"ns-aw"</code> / <code>"nss"</code>).</p>
 <ul>
 <li><code>blackjax-ns</code>: Skilling nested-sampling evidence from Monte Carlo
   volume realizations (<code>blackjax.ns.utils.log_weights</code>).</li>
+<li><code>factorized_is</code>: Marginal likelihood from 5-stage factorized IS.</li>
 <li><code>dynesty</code>: Nested-sampling evidence saved during :meth:<code>_run_dynesty</code>.</li>
 <li><code>pocomc</code>: SMC evidence saved during :meth:<code>_run_pocomc</code>.</li>
 <li><code>eryn</code>: Thermodynamic integration across parallel-tempered chains.</li>
