@@ -554,6 +554,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.gaussian_log_norm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gaussian_log_norm
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hyperwave.likelihoods.GWLikelihoods.__init__" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2199,6 +2210,17 @@
     <span class="md-ellipsis">
       
         GWLikelihoods
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hyperwave.likelihoods.GWLikelihoods.gaussian_log_norm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        gaussian_log_norm
       
     </span>
   </a>
@@ -3859,6 +3881,35 @@ residual and likelihood algebra to CuPy while keeping a safe NumPy fallback.</p>
 
 
 
+<div class="doc doc-object doc-attribute">
+
+
+
+<h2 id="hyperwave.likelihoods.GWLikelihoods.gaussian_log_norm" class="doc doc-heading">
+            <code class="highlight language-python"><span class="n">gaussian_log_norm</span></code>
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+</h2>
+
+
+    <div class="doc doc-contents ">
+
+        <p>Exact whitened Gaussian log-normalization <code>-n_freq * n_ifo * ln(2 pi)</code>.</p>
+<p>Adding this constant places :meth:<code>gaussian</code>, :meth:<code>gaussian_timemarg</code>,
+:meth:<code>whittle_level</code>, :meth:<code>whittle_timemarg</code>, and their calibration
+variants on the exact same normalized density scale as the hyperbolic
+likelihoods (whose Gaussian limit <code>alpha = delta -&gt; inf</code> approaches
+<code>-n_freq * n_ifo * ln(2 pi) - 0.5 * sum(yy)</code>). Pass
+<code>include_norm=True</code> at construction to enable direct Bayes-factor
+comparison <code>ln B_(Hyp/Gauss) = ln Z_Hyp - ln Z_Gauss</code>.</p>
+
+    </div>
+
+</div>
+
 
 
 
@@ -3866,7 +3917,7 @@ residual and likelihood algebra to CuPy while keeping a safe NumPy fallback.</p>
 
 
 <h2 id="hyperwave.likelihoods.GWLikelihoods.__init__" class="doc doc-heading">
-            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">ifos_list</span><span class="p">,</span> <span class="n">noise</span><span class="p">,</span> <span class="n">template</span><span class="p">,</span> <span class="n">ddims</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">nsegs</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">infs</span><span class="o">=-</span><span class="mf">1e+300</span><span class="p">,</span> <span class="n">cpu_cores</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">calibration_bank</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_chunk</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">cal_n_nodes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_minimum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_maximum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">shape_per_detector</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_marginalization</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_bounds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_prior</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_reference</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_fs</span><span class="o">=</span><span class="mf">32768.0</span><span class="p">,</span> <span class="n">hyperbolic_time_method</span><span class="o">=</span><span class="s1">'hybrid'</span><span class="p">,</span> <span class="n">hyperbolic_time_k_peak</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">hyperbolic_time_k_bg</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">hyperbolic_time_chunk</span><span class="o">=</span><span class="mi">256</span><span class="p">)</span></code>
+            <code class="highlight language-python"><span class="fm">__init__</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">f</span><span class="p">,</span> <span class="n">ifos_list</span><span class="p">,</span> <span class="n">noise</span><span class="p">,</span> <span class="n">template</span><span class="p">,</span> <span class="n">ddims</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">nsegs</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">infs</span><span class="o">=-</span><span class="mf">1e+300</span><span class="p">,</span> <span class="n">cpu_cores</span><span class="o">=</span><span class="mi">32</span><span class="p">,</span> <span class="n">calibration_bank</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_chunk</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">cal_n_nodes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_minimum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">cal_maximum_frequency</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">shape_per_detector</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_marginalization</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">time_bounds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_prior</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_reference</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">time_fs</span><span class="o">=</span><span class="mf">32768.0</span><span class="p">,</span> <span class="n">hyperbolic_time_method</span><span class="o">=</span><span class="s1">'hybrid'</span><span class="p">,</span> <span class="n">hyperbolic_time_k_peak</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">hyperbolic_time_k_bg</span><span class="o">=</span><span class="mi">64</span><span class="p">,</span> <span class="n">hyperbolic_time_chunk</span><span class="o">=</span><span class="mi">256</span><span class="p">,</span> <span class="n">include_norm</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span></code>
 
 </h2>
 
