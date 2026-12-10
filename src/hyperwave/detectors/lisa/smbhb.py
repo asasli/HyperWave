@@ -20,6 +20,7 @@ sides share one set of conventions:
 from __future__ import annotations
 
 import numpy as np
+from lisatools.detector import EqualArmlengthOrbits
 
 YRSID_SI = 31558149.763545603      # sidereal year [s] (bbhx convention)
 MPC_M = 3.0856775814913674e22      # Mpc in metres
@@ -136,7 +137,6 @@ class SMBHBbbhxTemplate:
         if force_backend is not None:
             # bbhx asserts orbits.backend == response.backend, and the orbits
             # default auto-picks the best available backend — pair explicitly.
-            from lisatools.detector import EqualArmlengthOrbits
             kw["response_kwargs"]["orbits"] = EqualArmlengthOrbits(force_backend=force_backend)
             self.wave_gen = BBHWaveformFD(**kw, force_backend=force_backend)
         else:
@@ -145,7 +145,6 @@ class SMBHBbbhxTemplate:
             except ValueError:
                 # gpubackendtools-main asks for backends (e.g. bbhx_cuda13x) that a
                 # CPU-only source build never registered; fall back explicitly.
-                from lisatools.detector import EqualArmlengthOrbits
                 kw["response_kwargs"]["orbits"] = EqualArmlengthOrbits(force_backend="cpu")
                 self.wave_gen = BBHWaveformFD(**kw, force_backend="cpu")
         # GPU backends require device (CuPy) frequency arrays and return device

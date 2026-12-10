@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from .base import WaveformBackend, normalize_intrinsic_batch
 from .lal_backend import LALWaveform
+from .lal_td_backend import LALTDWaveform
+from .td_template import TDTemplate, fractional_delay_taps
 from .template import DEFAULT_BBH_PARAMETERS, Template, component_masses
 
 try:
@@ -33,8 +35,11 @@ except ImportError:
 
 __all__ = [
     "Template",
+    "TDTemplate",
     "WaveformBackend",
     "LALWaveform",
+    "LALTDWaveform",
+    "fractional_delay_taps",
     "DEFAULT_BBH_PARAMETERS",
     "component_masses",
     "normalize_intrinsic_batch",

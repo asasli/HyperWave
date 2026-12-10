@@ -11,15 +11,19 @@ except metadata.PackageNotFoundError:
 
 from . import detectors, plots, validation
 from .detectors import (
+    ARWhitener,
     Detector,
     Interferometer,
     InterferometerList,
+    LALTDWaveform,
     PowerSpectralDensity,
     StrainData,
+    TDTemplate,
     Template,
+    ToeplitzWhitener,
     WaveletTemplate,
 )
-from .detectors.lvk import GW, DetectorNoise
+from .detectors.lvk import GW, TDGW, DetectorNoise
 from .inference import (
     AdaptiveFlowProposal,
     ContextAwareBirthRJMove,
@@ -32,11 +36,15 @@ from .inference import (
     flow_backend_available,
     make_flow_distribution_move,
     make_flow_rj_move,
+    per_detector_noise_priors,
+    td_noise_priors,
 )
 from .likelihoods import (
     GWLikelihoods,
     HeterodyneLikelihood,
     LogLike,
+    TDGWLikelihoods,
+    TDLogLike,
     WaveletLikelihood,
     gpu_backend_available,
     loglike,
@@ -56,6 +64,8 @@ __all__ = [
     "LVKinference",
     "InferenceRunner",
     "DataInference",
+    "per_detector_noise_priors",
+    "td_noise_priors",
     "AdaptiveFlowProposal",
     "ContextAwareBirthRJMove",
     "FlowTrainingCallback",
@@ -64,6 +74,8 @@ __all__ = [
     "make_flow_rj_move",
     # likelihoods
     "GWLikelihoods",
+    "TDGWLikelihoods",
+    "TDLogLike",
     "HeterodyneLikelihood",
     "WaveletLikelihood",
     "LogLike",
@@ -76,9 +88,14 @@ __all__ = [
     "Interferometer",
     "InterferometerList",
     "Template",
+    "TDTemplate",
+    "LALTDWaveform",
+    "ARWhitener",
+    "ToeplitzWhitener",
     "WaveletTemplate",
     "DetectorNoise",
     "GW",
+    "TDGW",
     # wavelet reconstruction
     "build_wavelet_priors",
     "SNRPrior",

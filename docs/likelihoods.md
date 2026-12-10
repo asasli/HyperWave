@@ -86,3 +86,4 @@ A middle option, `InterpolatedWaveformTemplate`, bins only the *waveform*
 | uncertain PSD level | `whittle_level` |
 | long signals (BNS), production PE throughput | `HeterodyneLikelihood` |
 | robust likelihood at production throughput | `HeterodynedHyperbolicLikelihood` (exact hyperbolic for final checks) |
+| pure time-domain PE, TD waveforms (`IMRPhenomTPHM`), localized glitches | `TDGWLikelihoods` (`gaussian`, `hyperbolic_classic`, `*_distmarg`) — see [Time-domain PE](time_domain.md) |

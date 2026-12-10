@@ -4,6 +4,10 @@
 
 ::: hyperwave.likelihoods.GWLikelihoods
 
+::: hyperwave.likelihoods.TDGWLikelihoods
+
+::: hyperwave.likelihoods.TDLogLike
+
 ::: hyperwave.likelihoods.HeterodyneLikelihood
 
 ::: hyperwave.likelihoods.heterodyne.heterodyne_bin_edges
@@ -40,4 +44,14 @@
 
 ::: hyperwave.detectors.lvk.GW
 
+::: hyperwave.detectors.lvk.TDGW
+
+::: hyperwave.detectors.whitening.ARWhitener
+
+::: hyperwave.detectors.whitening.ToeplitzWhitener
+
 ::: hyperwave.detectors.lisa.aet
+
+::: hyperwave.detectors.lisa.aet.LISAAETTDTemplate
+
+::: hyperwave.detectors.lisa.aet.build_lisa_aet_td_likelihood

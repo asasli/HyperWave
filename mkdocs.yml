@@ -46,6 +46,7 @@ nav:
   - Home: index.md
   - Quickstart: quickstart.md
   - Likelihoods: likelihoods.md
+  - Time-domain PE: time_domain.md
   - GPU acceleration: gpu.md
   - Wavelet reconstruction: wavelets.md
   - LISA: lisa.md

@@ -7,6 +7,7 @@ from .blackjax_ns import (
     run_blackjax_ns,
 )
 from .convergence import WaveletConvergenceStopping
+from .priors import per_detector_noise_priors, td_noise_priors
 
 try:
     from .sampling import DataInference, LVKinference
@@ -71,6 +72,8 @@ __all__ = [
     "UnitHypercubePriorTransform",
     "blackjax_ns_available",
     "run_blackjax_ns",
+    "per_detector_noise_priors",
+    "td_noise_priors",
     "FastJumpInference",
     "FastJumpModel",
     "FastJumpResult",
