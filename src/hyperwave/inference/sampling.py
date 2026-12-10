@@ -116,7 +116,7 @@ def _eryn_thermodynamic_evidence(backend_file: str, discard: int = 0) -> tuple[f
 
 class LVKinference:
     """
-    A unified inference runner supporting Eryn, pocoMC, dynesty, and blackjax-ns (NS-AW / NSS).
+    A unified inference runner supporting Eryn, pocoMC, dynesty, factorized_is, and blackjax-ns.
 
     Attributes
     ----------
@@ -124,7 +124,7 @@ class LVKinference:
         Log-likelihood function.
     sampler_name : str
         Name of the sampler to use (``"eryn"``, ``"pocomc"``, ``"dynesty"``,
-        or ``"blackjax-ns"`` / ``"ns-aw"`` / ``"nss"``).
+        ``"factorized_is"``, or ``"blackjax-ns"`` / ``"ns-aw"`` / ``"nss"``).
     priors : dict
         Dictionary of user-supplied priors.
     noise_priors : dict
@@ -154,6 +154,8 @@ class LVKinference:
         self.periodic = periodic
         self._log_evidence: Optional[float] = None
         self._log_evidence_err: Optional[float] = None
+        self._extra_metadata: Dict = {}
+        self._fis_param_names: Optional[list] = None
         self._prepare_priors()
 
     def _prepare_priors(self):
@@ -209,12 +211,14 @@ class LVKinference:
             self._run_pocomc()
         elif self.sampler_name == "dynesty":
             self._run_dynesty()
+        elif self.sampler_name == "factorized_is":
+            self._run_factorized_is()
         elif _is_blackjax_ns(self.sampler_name):
             self._run_blackjax_ns()
         else:
             raise ValueError(
                 "Unsupported sampler. Choose 'eryn', 'pocomc', 'dynesty', "
-                "or 'blackjax-ns' ('ns-aw' / 'nss')."
+                "'factorized_is', or 'blackjax-ns' ('ns-aw' / 'nss')."
             )
 
     def _run_eryn(self):
@@ -311,6 +315,24 @@ class LVKinference:
             if logzerr is not None:
                 self._log_evidence_err = float(logzerr)
             return data["samples"]
+        elif self.sampler_name == "factorized_is":
+            out_file = f"{self.common['save_dir']}/chains/FIS_{self.common['TAG']}_factorized_is.pkl"
+            print(f"Loading samples from {out_file}")
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            logz = data.get("log_evidence", data.get("logz"))
+            logzerr = data.get("log_evidence_err", data.get("logzerr"))
+            if logz is not None:
+                self._log_evidence = float(logz)
+            if logzerr is not None:
+                self._log_evidence_err = float(logzerr)
+            if data.get("extra_metadata") is not None:
+                self._extra_metadata = dict(data["extra_metadata"])
+            if data.get("parameter_names") is not None:
+                self._fis_param_names = list(data["parameter_names"])
+            return data["samples"]
         elif _is_blackjax_ns(self.sampler_name):
             out_file = f"{self.common['save_dir']}/chains/BJNS_{self.common['TAG']}_blackjax_ns.pkl"
             print(f"Loading samples from {out_file}")
@@ -326,7 +348,7 @@ class LVKinference:
         else:
             raise ValueError(
                 "Unsupported sampler. Choose 'eryn', 'pocomc', 'dynesty', "
-                "or 'blackjax-ns' ('ns-aw' / 'nss')."
+                "'factorized_is', or 'blackjax-ns' ('ns-aw' / 'nss')."
             )
 
     def get_evidence(self, discard: int = 0) -> tuple[float, float]:
@@ -334,6 +356,7 @@ class LVKinference:
 
         - ``blackjax-ns``: Skilling nested-sampling evidence from Monte Carlo
           volume realizations (``blackjax.ns.utils.log_weights``).
+        - ``factorized_is``: Marginal likelihood from 5-stage factorized IS.
         - ``dynesty``: Nested-sampling evidence saved during :meth:`_run_dynesty`.
         - ``pocomc``: SMC evidence saved during :meth:`_run_pocomc`.
         - ``eryn``: Thermodynamic integration across parallel-tempered chains.
@@ -348,6 +371,20 @@ class LVKinference:
             with open(out_file, "rb") as f:
                 data = pickle.load(f)
             return float(data["log_evidence"]), float(data["log_evidence_err"])
+        elif self.sampler_name == "factorized_is":
+            if self._log_evidence is not None:
+                err = self._log_evidence_err if self._log_evidence_err is not None else np.nan
+                return float(self._log_evidence), float(err)
+            out_file = f"{self.common['save_dir']}/chains/FIS_{self.common['TAG']}_factorized_is.pkl"
+            if not os.path.exists(out_file):
+                raise FileNotFoundError(f"File {out_file} does not exist.")
+            with open(out_file, "rb") as f:
+                data = pickle.load(f)
+            logz = data.get("log_evidence", data.get("logz"))
+            logzerr = data.get("log_evidence_err", data.get("logzerr", np.nan))
+            if logz is None:
+                raise RuntimeError("Saved factorized_is output does not contain evidence.")
+            return float(logz), float(logzerr)
         elif self.sampler_name == "dynesty":
             if self._log_evidence is not None:
                 err = self._log_evidence_err if self._log_evidence_err is not None else np.nan
@@ -408,7 +445,10 @@ class LVKinference:
 
         samples = self.get_samples(thin=thin)
         if parameter_names is None:
-            parameter_names = [str(k) for k in self.priors.keys()]
+            if self.sampler_name == "factorized_is" and self._fis_param_names:
+                parameter_names = list(self._fis_param_names)
+            else:
+                parameter_names = [str(k) for k in self.priors.keys()]
         names = list(parameter_names)[: samples.shape[1]]
         names += [f"param_{i}" for i in range(len(names), samples.shape[1])]
         bounds = {}
@@ -423,6 +463,8 @@ class LVKinference:
         except Exception:
             pass
         metadata = {"tag": self.common.get("TAG"), "ndim": int(self.ndims)}
+        if self._extra_metadata:
+            metadata.update(self._extra_metadata)
         if _is_blackjax_ns(self.sampler_name):
             res = getattr(self, "_last_blackjax_result", None)
             if res is not None:
@@ -489,6 +531,329 @@ class LVKinference:
         print(
             f"> blackjax-ns sampling finished. logZ = {res.log_evidence:.4f} +/- "
             f"{res.log_evidence_err:.4f}. Output at: {out_file}"
+        )
+
+    def _run_factorized_is(self):
+        """Run inference using the 5-stage Factorized Importance Sampler."""
+        from dataclasses import fields
+
+        from ..detectors.geometry import greenwich_mean_sidereal_time
+        from ..likelihoods import GWLikelihoods
+        from .factorized_is import (
+            FactorizedEvent,
+            FactorizedImportanceSampler,
+            FactorizedISConfig,
+            lambda_tilde,
+        )
+
+        # Resolve GWLikelihoods instance (either passed directly or bound method)
+        gw_like = self.kwargs.get("gw_likelihood")
+        inferred_kind = None
+        if gw_like is None:
+            if isinstance(self.loglikelihood, GWLikelihoods):
+                gw_like = self.loglikelihood
+            elif hasattr(self.loglikelihood, "__self__") and isinstance(
+                self.loglikelihood.__self__, GWLikelihoods
+            ):
+                gw_like = self.loglikelihood.__self__
+                meth_name = getattr(self.loglikelihood, "__name__", "").lower()
+                if "gauss" in meth_name:
+                    inferred_kind = "gaussian"
+                elif "hyperbolic" in meth_name:
+                    inferred_kind = "hyperbolic"
+
+        like_name = str(self.common.get("like", inferred_kind or "hyperbolic")).lower()
+        target_kind = "gaussian" if like_name in ("gauss", "gaussian") else "hyperbolic"
+
+        # Infer trigger chirp mass and coalescence time
+        u_priors = self.user_priors or {}
+        mc_ref = self.kwargs.get("chirp_mass_ref")
+        mc_hw = self.kwargs.get("mc_halfwidth")
+        if "chirp_mass" in u_priors:
+            p_mc = u_priors["chirp_mass"]
+            if mc_ref is None:
+                mc_ref = 0.5 * (float(p_mc.minimum) + float(p_mc.maximum))
+            if mc_hw is None:
+                mc_hw = 0.5 * (float(p_mc.maximum) - float(p_mc.minimum))
+        if mc_ref is None:
+            raise ValueError(
+                "factorized_is requires 'chirp_mass_ref' in sampler_kwargs or a "
+                "'chirp_mass' prior in priors."
+            )
+        mc_ref = float(mc_ref)
+
+        trig_time = self.kwargs.get("trigger_time")
+        t_hw = self.kwargs.get("t_halfwidth")
+        if "geocent_time" in u_priors:
+            p_tc = u_priors["geocent_time"]
+            if trig_time is None:
+                trig_time = 0.5 * (float(p_tc.minimum) + float(p_tc.maximum))
+            if t_hw is None:
+                t_hw = 0.5 * (float(p_tc.maximum) - float(p_tc.minimum))
+        if trig_time is None and gw_like is not None:
+            low = getattr(gw_like._template, "template", gw_like._template)
+            static = getattr(low, "static_parameters", None) or {}
+            trig_time = float(static.get("geocent_time", getattr(low, "trigger_time", 0.0)))
+        trig_time = 0.0 if trig_time is None else float(trig_time)
+
+        # Build FactorizedISConfig
+        cfg_in = self.kwargs.get("config")
+        if isinstance(cfg_in, FactorizedISConfig):
+            cfg = cfg_in
+        else:
+            cfg_kw = {}
+            include_tides = self.kwargs.get(
+                "include_tides",
+                any(k in u_priors for k in ("lambda_tilde", "lambda_1", "lambda_2")),
+            )
+            cfg_kw["include_tides"] = bool(include_tides)
+            if mc_hw is not None:
+                cfg_kw["mc_halfwidth"] = float(mc_hw)
+            if t_hw is not None:
+                cfg_kw["t_halfwidth"] = float(t_hw)
+            if "mass_ratio" in u_priors:
+                p_q = u_priors["mass_ratio"]
+                cfg_kw["q_range"] = (float(p_q.minimum), float(p_q.maximum))
+                cfg_kw.setdefault("mass_prior", "chirp_q_uniform")
+            if "chi_1" in u_priors:
+                p_c = u_priors["chi_1"]
+                cfg_kw["chi_max"] = max(abs(float(p_c.minimum)), abs(float(p_c.maximum)))
+            if "luminosity_distance" in u_priors:
+                p_d = u_priors["luminosity_distance"]
+                cfg_kw["distance_range"] = (float(p_d.minimum), float(p_d.maximum))
+                if hasattr(p_d, "alpha"):
+                    cfg_kw["distance_power"] = float(p_d.alpha)
+                elif isinstance(p_d, bilby.core.prior.Uniform):
+                    cfg_kw["distance_power"] = 0.0
+            if "lambda_1" in u_priors:
+                cfg_kw["lambda_max"] = float(u_priors["lambda_1"].maximum)
+            if "ra" not in u_priors and "dec" not in u_priors and gw_like is not None:
+                low = getattr(gw_like._template, "template", gw_like._template)
+                static = getattr(low, "static_parameters", None) or {}
+                if "ra" in static and "dec" in static:
+                    gmst = (
+                        float(greenwich_mean_sidereal_time(trig_time))
+                        if trig_time != 0.0
+                        else 0.0
+                    )
+                    cfg_kw["fixed_sky"] = (
+                        (float(static["ra"]) - gmst) % (2.0 * np.pi),
+                        float(np.sin(float(static["dec"]))),
+                    )
+            if self.noise_priors:
+                a_priors = [v for k, v in self.noise_priors.items() if str(k).startswith("alpha")]
+                d_priors = [v for k, v in self.noise_priors.items() if str(k).startswith("delta")]
+                if a_priors:
+                    cfg_kw["alpha_range"] = (
+                        float(a_priors[0].minimum),
+                        float(a_priors[0].maximum),
+                    )
+                if d_priors:
+                    cfg_kw["delta_range"] = (
+                        float(d_priors[0].minimum),
+                        float(d_priors[0].maximum),
+                    )
+            if gw_like is not None:
+                cfg_kw["nsegs"] = int(getattr(gw_like, "_nsegs", 4))
+                cfg_kw["shape_per_detector"] = bool(
+                    getattr(gw_like, "_shape_per_detector", True)
+                )
+                low = getattr(gw_like._template, "template", gw_like._template)
+                if hasattr(low, "approximant"):
+                    cfg_kw["approximant"] = str(low.approximant)
+                if hasattr(low, "reference_frequency"):
+                    cfg_kw["f_ref"] = float(low.reference_frequency)
+                f_arr = np.asarray(gw_like._f, dtype=float)
+                cfg_kw["f_min"] = float(f_arr[0])
+                cfg_kw["f_max"] = float(f_arr[-1])
+
+            valid_fields = {f.name for f in fields(FactorizedISConfig)}
+            for k, val in self.kwargs.items():
+                if k in valid_fields:
+                    cfg_kw[k] = val
+            cfg = FactorizedISConfig(**cfg_kw)
+
+        event = self.kwargs.get("event")
+        if event is None:
+            if gw_like is None:
+                raise ValueError(
+                    "factorized_is requires either a GWLikelihoods instance or "
+                    "'event' (FactorizedEvent) in sampler_kwargs."
+                )
+            event = FactorizedEvent.from_gw_likelihood(
+                gw_like,
+                chirp_mass_ref=mc_ref,
+                trigger_time=trig_time,
+                config=cfg,
+                compress=self.kwargs.get("compress", "auto"),
+                device=cfg.device,
+            )
+
+        # Extra unmodelled parameters (e.g. precession tilts/azimuths) sampled from their Bilby prior
+        extra_samplers = dict(self.kwargs.get("extra_prior_samplers") or {})
+        handled_keys = {
+            "chirp_mass",
+            "mass_ratio",
+            "mass_1",
+            "mass_2",
+            "chi_1",
+            "chi_2",
+            "a_1",
+            "a_2",
+            "lambda_1",
+            "lambda_2",
+            "lambda_tilde",
+            "luminosity_distance",
+            "cos_theta_jn",
+            "cos_inclination",
+            "theta_jn",
+            "inclination",
+            "ra",
+            "dec",
+            "sin_dec",
+            "phi",
+            "psi",
+            "geocent_time",
+            "delta_tc",
+            "phase",
+        }
+        if gw_like is not None:
+            for pname in gw_like._template.parameters:
+                if pname not in handled_keys and pname not in extra_samplers and pname in u_priors:
+                    pr = u_priors[pname]
+                    extra_samplers[pname] = lambda n, r, _pr=pr: _pr.rescale(r.uniform(size=n))
+
+        # Exact Bilby log prior in proposal coordinates when routing through GWLikelihoods
+        custom_log_prior = self.kwargs.get("custom_log_prior")
+        if (
+            custom_log_prior is None
+            and gw_like is not None
+            and cfg.weight_backend != "compressed"
+            and len(u_priors) > 0
+            and self.kwargs.get("use_bilby_prior", True)
+        ):
+            wf_names = list(gw_like._template.parameters)
+            extra_keys = set(extra_samplers.keys())
+
+            def _bilby_log_prior(theta_wf: np.ndarray) -> np.ndarray:
+                theta_wf = np.atleast_2d(np.asarray(theta_wf, dtype=float))
+                n = len(theta_wf)
+                lp = np.zeros(n, dtype=float)
+                cols = {name: theta_wf[:, i] for i, name in enumerate(wf_names)}
+                for name, pr in u_priors.items():
+                    if name in extra_keys or name not in cols:
+                        continue
+                    lp = lp + np.asarray(pr.ln_prob(cols[name]), dtype=float)
+                # Jacobians from Bilby angle coordinates to proposal (cos_i, sin_dec)
+                if "theta_jn" in u_priors and "theta_jn" in cols:
+                    lp = lp - np.log(np.maximum(np.sin(cols["theta_jn"]), 1e-300))
+                elif "inclination" in u_priors and "inclination" in cols:
+                    lp = lp - np.log(np.maximum(np.sin(cols["inclination"]), 1e-300))
+                if "dec" in u_priors and "dec" in cols:
+                    lp = lp - np.log(np.maximum(np.cos(cols["dec"]), 1e-300))
+                if (
+                    cfg.include_tides
+                    and "lambda_1" in u_priors
+                    and "lambda_2" in u_priors
+                    and "lambda_1" in cols
+                    and "lambda_2" in cols
+                ):
+                    if "mass_1" in cols and "mass_2" in cols:
+                        m1, m2 = cols["mass_1"], cols["mass_2"]
+                    else:
+                        q = cols["mass_ratio"]
+                        m1 = cols["chirp_mass"] * (1.0 + q) ** 0.2 / q**0.6
+                        m2 = q * m1
+                    a1 = lambda_tilde(m1, m2, 1.0, 0.0)
+                    a2 = lambda_tilde(m1, m2, 0.0, 1.0)
+                    lt = a1 * cols["lambda_1"] + a2 * cols["lambda_2"]
+                    w1, w2 = a1 * cfg.lambda_max, a2 * cfg.lambda_max
+                    span = np.minimum(np.minimum(lt, w1 + w2 - lt), np.minimum(w1, w2))
+                    jac = span / np.maximum(a1 * a2, 1e-300)
+                    lp = np.where(jac > 0.0, lp + np.log(np.maximum(jac, 1e-300)), -np.inf)
+                return lp
+
+            custom_log_prior = _bilby_log_prior
+
+        sampler = FactorizedImportanceSampler(
+            event=event,
+            config=cfg,
+            gw_likelihood=gw_like,
+            extra_prior_samplers=extra_samplers,
+            custom_log_prior=custom_log_prior,
+        )
+        print("> Running Factorized Importance Sampler...")
+        fis_res = sampler.run(seed=self.kwargs.get("seed"))
+        n_samples = self.kwargs.get("n_samples", cfg.atoms)
+        res_rng = np.random.default_rng(int(self.kwargs.get("seed", cfg.seed)) + 101)
+        use_gw_cols = fis_res.gw_samples is not None
+        samples, param_names = fis_res.resample(
+            kind=target_kind,
+            n_samples=n_samples,
+            rng=res_rng,
+            use_gw_samples=use_gw_cols,
+        )
+        logz = float(fis_res.log_evidence[target_kind])
+        logzerr = float(fis_res.log_evidence_err[target_kind])
+        self._log_evidence = logz
+        self._log_evidence_err = logzerr
+        self._fis_param_names = list(param_names)
+        extra_meta = {
+            "factorized_is": {
+                "target_kind": target_kind,
+                "log_evidence": {k: float(v) for k, v in fis_res.log_evidence.items()},
+                "log_evidence_err": {k: float(v) for k, v in fis_res.log_evidence_err.items()},
+                "log_evidence_gw": {k: float(v) for k, v in fis_res.log_evidence_gw.items()},
+                "ess": {k: float(v) for k, v in fis_res.ess.items()},
+                "efficiency": {k: float(v) for k, v in fis_res.efficiency.items()},
+                "log_evidence_t": float(fis_res.log_evidence_t),
+                "log_evidence_t_err": float(fis_res.log_evidence_t_err),
+                "log_p_sel": float(fis_res.log_p_sel),
+                "log_shape_prior": float(fis_res.log_shape_prior),
+                "gaussian_norm_const": float(fis_res.gaussian_norm_const),
+                "log_bayes_factor_hyp_gauss": (
+                    None
+                    if fis_res.log_bayes_factor_hyp_gauss is None
+                    else float(fis_res.log_bayes_factor_hyp_gauss)
+                ),
+                "log_bayes_factor_err": (
+                    None
+                    if fis_res.log_bayes_factor_err is None
+                    else float(fis_res.log_bayes_factor_err)
+                ),
+                "diagnostics": fis_res.diagnostics,
+            }
+        }
+        self._extra_metadata = extra_meta
+        self.factorized_result = fis_res
+
+        chains_dir = os.path.join(self.common["save_dir"], "chains")
+        os.makedirs(chains_dir, exist_ok=True)
+        out_file = f"{self.common['save_dir']}/chains/FIS_{self.common['TAG']}_factorized_is.pkl"
+        with open(out_file, "wb") as f:
+            pickle.dump(
+                {
+                    "samples": samples,
+                    "parameter_names": param_names,
+                    "logz": logz,
+                    "logzerr": logzerr,
+                    "log_evidence": logz,
+                    "log_evidence_err": logzerr,
+                    "extra_metadata": extra_meta,
+                    "log_weights": fis_res.log_weights,
+                    "shapes": fis_res.shapes,
+                },
+                f,
+            )
+        bf_str = (
+            ""
+            if fis_res.log_bayes_factor_hyp_gauss is None
+            else f", ln B(hyp/gauss) = {fis_res.log_bayes_factor_hyp_gauss:+.3f}"
+        )
+        print(
+            f"> Factorized IS finished (ln Z = {logz:.3f} +/- {logzerr:.3f}, "
+            f"eff = {100.0 * fis_res.efficiency[target_kind]:.1f}%{bf_str}). "
+            f"Output at: {out_file}"
         )
 
     def _run_dynesty(self):
