@@ -75,6 +75,8 @@ class DetectorNoise:
         maximum_frequency=800,
         post_trigger_duration=2,
         spectral_backend="numpy",
+        psd_method="median",
+        psd_overlap=0.5,
         gpu=False,
         torch_device=None,
     ):
@@ -89,6 +91,14 @@ class DetectorNoise:
         self.minimum_frequency = minimum_frequency
         self.maximum_frequency = maximum_frequency
         self.spectral_backend = spectral_backend
+        self.psd_method = str(psd_method).lower()
+        if self.psd_method not in ("median", "mean"):
+            raise ValueError(
+                f"Unsupported psd_method {psd_method!r}. Expected 'median' or 'mean'."
+            )
+        self.psd_overlap = float(psd_overlap)
+        if not (0.0 <= self.psd_overlap < 1.0):
+            raise ValueError(f"psd_overlap must be in [0, 1), got {psd_overlap!r}.")
         self.gpu = gpu
         self.torch_device = torch_device
         self.psd_duration = 32 * self.duration
@@ -125,28 +135,75 @@ class DetectorNoise:
             )
         return self._ifos
 
-    # -- PSD estimation (bilby-free; unchanged numerics) ------------------
+    # -- PSD estimation (bilby-free; strictly off-source) -----------------
+    def _offsource_chunks(self, ts):
+        """Return off-source 1-D NumPy chunks from ``ts``, excluding ``[start_time, end_time]``."""
+        t0 = float(ts.t0.value)
+        fs = float(self.sampling_rate)
+        n_total = len(ts)
+        t1 = t0 + n_total / fs
+        n_win = int(round(self.duration * fs))
+
+        win_start = max(float(getattr(self, "psd_start_time", t0)), t0)
+        win_end = min(float(getattr(self, "psd_end_time", t1)), t1)
+
+        # Exclude the on-source analysis segment [start_time, end_time] if it overlaps.
+        intervals = []
+        if self.end_time > win_start and self.start_time < win_end:
+            if self.start_time - win_start >= self.duration:
+                intervals.append((win_start, min(win_end, self.start_time)))
+            if win_end - self.end_time >= self.duration:
+                intervals.append((max(win_start, self.end_time), win_end))
+        if not intervals:
+            intervals.append((win_start, win_end))
+
+        vals = np.asarray(ts.value, dtype=np.float64)
+        chunks = []
+        for a, b in intervals:
+            i0 = max(0, int(round((a - t0) * fs)))
+            i1 = min(n_total, int(round((b - t0) * fs)))
+            if i1 - i0 >= n_win:
+                chunks.append(vals[i0:i1])
+        if not chunks:
+            raise ValueError(
+                f"PSD timeseries has insufficient off-source data (< {self.duration} s) "
+                f"outside [{self.start_time}, {self.end_time}]."
+            )
+        return chunks
+
+    @staticmethod
+    def _median_bias(n_blocks: int) -> float:
+        """Exact Welch median-to-mean bias factor for ``n_blocks`` exponential periodograms."""
+        # Matches LAL / gwpy / scipy Welch median bias: sum_{k=1}^{n} (-1)^{k-1} / k -> ln(2).
+        k = np.arange(1, int(n_blocks) + 1, dtype=np.float64)
+        signs = np.where((k.astype(int) % 2) == 1, 1.0, -1.0)
+        return float(np.sum(signs / k))
+
     def _compute_numpy_psd(self, ts):
         psd_alpha = 0.1
         from scipy.signal.windows import tukey
 
-        window = tukey(int(self.duration * self.sampling_rate), psd_alpha)
-        psd_duration_2 = (self.psd_end_time - self.psd_start_time - self.duration) / 2
+        n_win = int(round(self.duration * self.sampling_rate))
+        window = tukey(n_win, psd_alpha)
+        win_norm = float(np.mean(window ** 2))
+        step = max(1, int(round(n_win * (1.0 - self.psd_overlap))))
 
-        first_segment = ts.crop(self.psd_start_time, self.psd_start_time + psd_duration_2)
-        second_segment = ts.crop(
-            self.psd_start_time + self.duration + psd_duration_2, self.psd_end_time
+        blocks = []
+        for chunk in self._offsource_chunks(ts):
+            for start in range(0, len(chunk) - n_win + 1, step):
+                blocks.append(chunk[start : start + n_win] * window)
+        stacked = np.asarray(blocks, dtype=np.float64)
+        periodograms = (
+            (np.abs(np.fft.rfft(stacked, axis=-1) / self.sampling_rate) ** 2)
+            * (2.0 / (self.duration * win_norm))
         )
-        first = first_segment.value.reshape(-1, len(window)) * window
-        second = second_segment.value.reshape(-1, len(window)) * window
-        first_blocked_psd = abs(np.fft.rfft(first, axis=-1) / self.sampling_rate) ** 2
-        second_blocked_psd = abs(np.fft.rfft(second, axis=-1) / self.sampling_rate) ** 2
 
-        simply_psd = 0.5 * (
-            np.mean(first_blocked_psd, axis=0) * 2 / self.duration
-            + np.mean(second_blocked_psd, axis=0) * 2 / self.duration
-        )
-        freqs = np.fft.rfftfreq(len(window), 1 / self.sampling_rate)
+        if self.psd_method == "median":
+            bias = self._median_bias(periodograms.shape[0])
+            simply_psd = np.median(periodograms, axis=0) / bias
+        else:
+            simply_psd = np.mean(periodograms, axis=0)
+        freqs = np.fft.rfftfreq(n_win, 1.0 / self.sampling_rate)
         return freqs, simply_psd
 
     def _compute_ml4gw_psd(self, ts):
@@ -157,34 +214,28 @@ class DetectorNoise:
         psd_alpha = 0.1
         from scipy.signal.windows import tukey
 
-        window_values = tukey(int(self.duration * self.sampling_rate), psd_alpha)
+        n_win = int(round(self.duration * self.sampling_rate))
+        window_values = tukey(n_win, psd_alpha)
         window = torch.as_tensor(window_values, dtype=torch.float64, device=device)
 
         estimator = modules.SpectralDensity(
             sample_rate=self.sampling_rate,
             fftlength=self.duration,
-            overlap=0.0,
-            average="mean",
+            overlap=self.duration * self.psd_overlap,
+            average=self.psd_method,
             window=window,
             fast=False,
         ).to(device)
 
-        psd_duration_2 = (self.psd_end_time - self.psd_start_time - self.duration) / 2
-        first_segment = ts.crop(self.psd_start_time, self.psd_start_time + psd_duration_2)
-        second_segment = ts.crop(
-            self.psd_start_time + self.duration + psd_duration_2, self.psd_end_time
-        )
-
-        def _segment_psd(segment):
-            values = torch.as_tensor(
-                np.asarray(segment.value, dtype=np.float64), dtype=torch.float64, device=device
-            )
-            return estimator(values).detach().cpu().numpy()
-
-        first_psd = _segment_psd(first_segment)
-        second_psd = _segment_psd(second_segment)
-        simply_psd = 0.5 * (first_psd + second_psd)
-        freqs = np.fft.rfftfreq(len(window_values), 1 / self.sampling_rate)
+        psds = []
+        weights = []
+        for chunk in self._offsource_chunks(ts):
+            values = torch.as_tensor(chunk, dtype=torch.float64, device=device)
+            psds.append(estimator(values).detach().cpu().numpy())
+            weights.append(len(chunk))
+        weights = np.asarray(weights, dtype=np.float64)
+        simply_psd = np.average(np.asarray(psds), axis=0, weights=weights)
+        freqs = np.fft.rfftfreq(n_win, 1.0 / self.sampling_rate)
         return freqs, simply_psd
 
     def compute_simply_psd(self, ts, backend=None):
@@ -299,7 +350,8 @@ class DetectorNoise:
     def _download_detector_data(self, det):
         try:
             self.psd_start_time = self.start_time - self.psd_duration
-            self.psd_end_time = self.start_time + self.duration
+            self.psd_end_time = self.start_time
+            fs_int = int(round(self.sampling_rate))
 
             logger.info("Downloading analysis data for ifo %s", det)
             ifo = Interferometer(
@@ -307,13 +359,13 @@ class DetectorNoise:
                 minimum_frequency=self.minimum_frequency, maximum_frequency=self.maximum_frequency,
             )
             data = TimeSeries.fetch_open_data(
-                det, self.start_time, self.end_time, sample_rate=self.sampling_rate
+                det, self.start_time, self.end_time, sample_rate=fs_int
             )
             ifo.strain_data.set_from_gwpy_timeseries(data)
 
             logger.info("Downloading psd data for ifo %s", det)
             self.psd_data = TimeSeries.fetch_open_data(
-                det, self.psd_start_time, self.psd_end_time, sample_rate=self.sampling_rate
+                det, self.psd_start_time, self.psd_end_time, sample_rate=fs_int
             )
             freqs, psd_array = self.compute_simply_psd(self.psd_data)
             ifo.power_spectral_density = PowerSpectralDensity(freqs, psd_array)
