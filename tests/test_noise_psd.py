@@ -1,7 +1,9 @@
 """Regression tests for strictly off-source PSD estimation in DetectorNoise."""
 
 import numpy as np
+import pytest
 from gwpy.timeseries import TimeSeries
+from scipy.signal._spectral_py import _median_bias as scipy_median_bias
 
 from hyperwave.detectors.lvk.noise import DetectorNoise
 
@@ -75,3 +77,25 @@ def test_psd_unbiased_on_white_noise_and_median_robust_to_offsource_glitch():
     band = (freqs >= 20.0) & (freqs <= 200.0)
     assert abs(np.mean(psd_med[band]) - true_psd) / true_psd < 0.08
     assert np.mean(psd_mean[band]) > 5.0 * true_psd
+
+
+def test_offsource_psd_raises_when_overlapping_window_has_insufficient_offsource_data():
+    """An overlapping window with < duration off-source data must raise instead of leaking."""
+    fs = 512.0
+    duration = 4.0
+    t0 = 1000.0
+    trigger = t0 + 4.0  # start_time = 1002.0, end_time = 1006.0 -> only 2 s before & 2 s after
+    ts = _make_white_ts(duration_total=8.0, fs=fs, t0=t0, seed=1)
+    ng = DetectorNoise(duration, fs, trigger, ["H1"], psd_method="median")
+    ng.psd_start_time = t0
+    ng.psd_end_time = t0 + 8.0
+    with pytest.raises(ValueError, match="insufficient off-source data"):
+        ng.compute_simply_psd(ts)
+
+
+def test_median_bias_matches_scipy_for_odd_and_even_n():
+    """Exact Welch median bias must match scipy for both odd and even block counts."""
+    for n in (1, 2, 3, 4, 5, 16, 31, 32, 63, 64):
+        assert DetectorNoise._median_bias(n) == pytest.approx(
+            float(scipy_median_bias(n)), rel=1e-12, abs=1e-12
+        )

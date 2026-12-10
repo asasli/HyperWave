@@ -7,6 +7,14 @@ from .blackjax_ns import (
     run_blackjax_ns,
 )
 from .convergence import WaveletConvergenceStopping
+from .factorized_is import (
+    FactorizedEvent,
+    FactorizedImportanceSampler,
+    FactorizedISConfig,
+    FactorizedISResult,
+    ShapeProposal,
+    factorized_is_available,
+)
 from .priors import per_detector_noise_priors, td_noise_priors
 
 try:
@@ -72,6 +80,12 @@ __all__ = [
     "UnitHypercubePriorTransform",
     "blackjax_ns_available",
     "run_blackjax_ns",
+    "FactorizedEvent",
+    "FactorizedISConfig",
+    "FactorizedISResult",
+    "FactorizedImportanceSampler",
+    "ShapeProposal",
+    "factorized_is_available",
     "per_detector_noise_priors",
     "td_noise_priors",
     "FastJumpInference",

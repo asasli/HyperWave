@@ -136,8 +136,8 @@ class DetectorNoise:
         return self._ifos
 
     # -- PSD estimation (bilby-free; strictly off-source) -----------------
-    def _offsource_chunks(self, ts):
-        """Return off-source 1-D NumPy chunks from ``ts``, excluding ``[start_time, end_time]``."""
+    def _offsource_chunks(self, ts, exclude_start=None, exclude_end=None):
+        """Return off-source 1-D NumPy chunks from ``ts``, excluding ``[exclude_start, exclude_end]``."""
         t0 = float(ts.t0.value)
         fs = float(self.sampling_rate)
         n_total = len(ts)
@@ -146,15 +146,17 @@ class DetectorNoise:
 
         win_start = max(float(getattr(self, "psd_start_time", t0)), t0)
         win_end = min(float(getattr(self, "psd_end_time", t1)), t1)
+        ex_start = float(self.start_time if exclude_start is None else exclude_start)
+        ex_end = float(self.end_time if exclude_end is None else exclude_end)
 
-        # Exclude the on-source analysis segment [start_time, end_time] if it overlaps.
+        # Exclude the on-source analysis segment [ex_start, ex_end] if it overlaps.
         intervals = []
-        if self.end_time > win_start and self.start_time < win_end:
-            if self.start_time - win_start >= self.duration:
-                intervals.append((win_start, min(win_end, self.start_time)))
-            if win_end - self.end_time >= self.duration:
-                intervals.append((max(win_start, self.end_time), win_end))
-        if not intervals:
+        if ex_end > win_start and ex_start < win_end:
+            if ex_start - win_start >= self.duration:
+                intervals.append((win_start, min(win_end, ex_start)))
+            if win_end - ex_end >= self.duration:
+                intervals.append((max(win_start, ex_end), win_end))
+        else:
             intervals.append((win_start, win_end))
 
         vals = np.asarray(ts.value, dtype=np.float64)
@@ -167,19 +169,25 @@ class DetectorNoise:
         if not chunks:
             raise ValueError(
                 f"PSD timeseries has insufficient off-source data (< {self.duration} s) "
-                f"outside [{self.start_time}, {self.end_time}]."
+                f"outside [{ex_start}, {ex_end}]."
             )
         return chunks
 
     @staticmethod
     def _median_bias(n_blocks: int) -> float:
         """Exact Welch median-to-mean bias factor for ``n_blocks`` exponential periodograms."""
-        # Matches LAL / gwpy / scipy Welch median bias: sum_{k=1}^{n} (-1)^{k-1} / k -> ln(2).
-        k = np.arange(1, int(n_blocks) + 1, dtype=np.float64)
+        # Matches LAL / gwpy / scipy / ml4gw Welch median bias: for odd n,
+        # sum_{k=1}^{n} (-1)^{k-1}/k; for even n, the midpoint of the two middle
+        # order statistics has exact bias sum_{k=1}^{n-1} (-1)^{k-1}/k.
+        n = int(n_blocks)
+        if n < 1:
+            raise ValueError(f"n_blocks must be >= 1, got {n_blocks!r}.")
+        n_eff = n - 1 if (n % 2 == 0) else n
+        k = np.arange(1, n_eff + 1, dtype=np.float64)
         signs = np.where((k.astype(int) % 2) == 1, 1.0, -1.0)
         return float(np.sum(signs / k))
 
-    def _compute_numpy_psd(self, ts):
+    def _compute_numpy_psd(self, ts, exclude=None):
         psd_alpha = 0.1
         from scipy.signal.windows import tukey
 
@@ -188,8 +196,9 @@ class DetectorNoise:
         win_norm = float(np.mean(window ** 2))
         step = max(1, int(round(n_win * (1.0 - self.psd_overlap))))
 
+        ex_start, ex_end = exclude if exclude is not None else (None, None)
         blocks = []
-        for chunk in self._offsource_chunks(ts):
+        for chunk in self._offsource_chunks(ts, exclude_start=ex_start, exclude_end=ex_end):
             for start in range(0, len(chunk) - n_win + 1, step):
                 blocks.append(chunk[start : start + n_win] * window)
         stacked = np.asarray(blocks, dtype=np.float64)
@@ -206,7 +215,7 @@ class DetectorNoise:
         freqs = np.fft.rfftfreq(n_win, 1.0 / self.sampling_rate)
         return freqs, simply_psd
 
-    def _compute_ml4gw_psd(self, ts):
+    def _compute_ml4gw_psd(self, ts, exclude=None):
         modules = require_ml4gw_modules()
         torch = modules.torch
         device = resolve_torch_device(gpu=self.gpu, device=self.torch_device)
@@ -227,9 +236,10 @@ class DetectorNoise:
             fast=False,
         ).to(device)
 
+        ex_start, ex_end = exclude if exclude is not None else (None, None)
         psds = []
         weights = []
-        for chunk in self._offsource_chunks(ts):
+        for chunk in self._offsource_chunks(ts, exclude_start=ex_start, exclude_end=ex_end):
             values = torch.as_tensor(chunk, dtype=torch.float64, device=device)
             psds.append(estimator(values).detach().cpu().numpy())
             weights.append(len(chunk))
@@ -238,19 +248,19 @@ class DetectorNoise:
         freqs = np.fft.rfftfreq(n_win, 1.0 / self.sampling_rate)
         return freqs, simply_psd
 
-    def compute_simply_psd(self, ts, backend=None):
+    def compute_simply_psd(self, ts, backend=None, exclude=None):
         backend = (backend or self.spectral_backend).lower()
         if backend == "ml4gw":
             if not ml4gw_available():
                 logger.warning("ml4gw PSD estimation requested but unavailable; using NumPy.")
             else:
-                return self._compute_ml4gw_psd(ts)
+                return self._compute_ml4gw_psd(ts, exclude=exclude)
         if backend != "numpy":
             raise ValueError(f"Unsupported spectral backend {backend!r}. Expected 'numpy' or 'ml4gw'.")
-        return self._compute_numpy_psd(ts)
+        return self._compute_numpy_psd(ts, exclude=exclude)
 
-    def compute_psd(self, ts, backend=None):
-        return self.compute_simply_psd(ts, backend=backend)
+    def compute_psd(self, ts, backend=None, exclude=None):
+        return self.compute_simply_psd(ts, backend=backend, exclude=exclude)
 
     # -- whitening (ml4gw) ------------------------------------------------
     def whiten_timeseries(self, data, psd, fduration=2.0, crop=True, highpass=None,
@@ -404,7 +414,11 @@ class DetectorNoise:
             ifo.strain_data.set_from_gwpy_timeseries(data)
 
             psd_data = TimeSeries.read(filepath, channel, start=self.psd_start_time, end=self.psd_end_time)
-            freqs, psd_array = self.compute_simply_psd(psd_data)
+            if self.sampling_rate is not None and hasattr(psd_data, "sample_rate"):
+                current_fs = float(psd_data.sample_rate.value)
+                if abs(current_fs - float(self.sampling_rate)) > 1e-6:
+                    psd_data = psd_data.resample(self.sampling_rate)
+            freqs, psd_array = self.compute_simply_psd(psd_data, exclude=(read_start, read_end))
             ifo.power_spectral_density = PowerSpectralDensity(freqs, psd_array)
             return ifo
         except Exception as exc:

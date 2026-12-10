@@ -262,6 +262,40 @@ def test_eryn_thermodynamic_evidence_trapezoidal_accuracy(tmp_path, monkeypatch)
     assert 0.0 < logz_err < 0.02
 
 
+def test_eryn_thermodynamic_evidence_warns_on_incomplete_beta_ladder(tmp_path, monkeypatch):
+    """Thermodynamic integration should warn when the beta ladder omits beta=0 or beta=1."""
+    from hyperwave.inference import sampling
+
+    dummy_file = tmp_path / "dummy_eryn_trunc.h5"
+    dummy_file.write_bytes(b"")
+    betas = np.linspace(0.05, 1.0, 10)
+    logl = np.zeros((20, 10, 4))
+
+    class _FakeHDFBackend:
+        def __init__(self, path):
+            self.path = path
+
+        def get_betas(self, discard=0):
+            return np.tile(betas, (20, 1))
+
+        def get_log_like(self, discard=0):
+            return logl
+
+    monkeypatch.setattr(sampling, "HDFBackend", _FakeHDFBackend)
+    with pytest.warns(UserWarning, match=r"\[0, 1\]"):
+        _eryn_thermodynamic_evidence(str(dummy_file))
+
+
+def test_unit_hypercube_transform_rejects_constraint_prior():
+    """UnitHypercubePriorTransform must raise a clear TypeError on Constraint priors."""
+    priors = {
+        "a": bilby.core.prior.Uniform(0.0, 1.0, name="a"),
+        "c": bilby.core.prior.Constraint(minimum=0.0, maximum=1.0, name="c"),
+    }
+    with pytest.raises(TypeError, match="rescale"):
+        UnitHypercubePriorTransform(priors)
+
+
 @requires_blackjax_ns
 def test_blackjax_ns_gpu_ripple_timemarg_end_to_end(tmp_path):
     """End-to-end GPU GW PE with RippleWaveform + CuPy ZoomFFT + blackjax-ns (NS-AW)."""

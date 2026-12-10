@@ -25,6 +25,7 @@ draws via ``blackjax.ns.utils``.
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
@@ -83,6 +84,13 @@ class UnitHypercubePriorTransform:
     ) -> None:
         self.parameter_names: list[str] = [str(k) for k in priors.keys()]
         self.priors: list[Any] = [priors[k] for k in priors.keys()]
+        for name, pr in zip(self.parameter_names, self.priors):
+            if type(pr).__name__ == "Constraint" or not callable(getattr(pr, "rescale", None)):
+                raise TypeError(
+                    f"Prior {name!r} ({type(pr).__name__}) cannot be rescaled from a unit "
+                    "hypercube; Constraint/joint Bilby priors are not supported directly in "
+                    "UnitHypercubePriorTransform."
+                )
         self.ndim: int = len(self.priors)
         self.eps: float = float(eps)
         self.periodic: list[int] = sorted({int(i) for i in (periodic or [])})
@@ -594,6 +602,14 @@ def run_blackjax_ns(
         )
         state = init_fn(initial_positions, rng_key=init_param_key)
     else:
+        if transform.periodic:
+            warnings.warn(
+                f"Periodic indices {transform.periodic} are not wrapped toroidally under "
+                f"method={norm_method!r} (slice stepping-out enforces hard [0, 1] unit-cube bounds). "
+                "Use method='acceptance_walk' for toroidal wrapping across periodic seams.",
+                UserWarning,
+                stacklevel=2,
+            )
         # Unit-cube flat prior for NSS / SWIG (bounded strictly to [0, 1]^D so
         # slice stepping-out stays bounded even on periodic coordinates).
         def logprior_unit(u):
@@ -668,8 +684,13 @@ def run_blackjax_ns(
     log_evidence = float(np.mean(logz_samples))
     log_evidence_err = float(np.std(logz_samples, ddof=1)) if logz_samples.size > 1 else 0.0
 
-    # Mean importance log-weights & Kish ESS
-    dead_logw = np.mean(logw_draws, axis=-1)
+    # Rao-Blackwellized normalized posterior log-weights averaged over volume realizations & Kish ESS
+    logp_draws = logw_draws - logz_samples[None, :]
+    row_max = np.max(logp_draws, axis=-1, keepdims=True)
+    dead_logw = (
+        row_max[:, 0]
+        + np.log(np.mean(np.exp(logp_draws - row_max), axis=-1))
+    )
     dead_logw_norm = dead_logw - np.max(dead_logw)
     w_lin = np.exp(dead_logw_norm)
     w_sum = float(np.sum(w_lin))
