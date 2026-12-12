@@ -282,15 +282,21 @@ class ZoomFFTTimeMarginalizer:
         xp = self.xp
         # Phase rotation exp(-2j * pi * f * dt) of shape (C, n_freq, K)
         phase = xp.exp((-2j * np.pi) * self._f_dev[None, :, None] * dt_subset[:, None, :])
+        delta_f = xp.sqrt(xp.maximum(delta2_f, 0.0))
         if per_detector:
             # Broadcast over detector axis: (C, n_ifo, n_freq, K)
-            yy = a_k[:, :, :, None] - 2.0 * (b_k[:, :, :, None] * phase[:, None, :, :]).real
-            term = alpha_f[:, :, :, None] * xp.sqrt(
-                xp.maximum(delta2_f[:, :, :, None] + yy, 0.0)
+            yy = xp.maximum(
+                a_k[:, :, :, None] - 2.0 * (b_k[:, :, :, None] * phase[:, None, :, :]).real,
+                0.0,
             )
+            denom = xp.maximum(
+                xp.sqrt(delta2_f[:, :, :, None] + yy) + delta_f[:, :, :, None], 1e-300
+            )
+            term = alpha_f[:, :, :, None] * (yy / denom)
             return const[:, None] - xp.sum(term, axis=(1, 2))
-        yy = a_k[:, :, None] - 2.0 * (b_k[:, :, None] * phase).real
-        term = alpha_f[:, :, None] * xp.sqrt(xp.maximum(delta2_f[:, :, None] + yy, 0.0))
+        yy = xp.maximum(a_k[:, :, None] - 2.0 * (b_k[:, :, None] * phase).real, 0.0)
+        denom = xp.maximum(xp.sqrt(delta2_f[:, :, None] + yy) + delta_f[:, :, None], 1e-300)
+        term = alpha_f[:, :, None] * (yy / denom)
         return const[:, None] - xp.sum(term, axis=1)
 
     def _hyperbolic_stage1_surrogate(
@@ -305,15 +311,20 @@ class ZoomFFTTimeMarginalizer:
         xp = self.xp
         R_k = xp.maximum(delta2_f + a_k, 1e-300)
         sqrt_R = xp.sqrt(R_k)
+        delta_f = xp.sqrt(xp.maximum(delta2_f, 0.0))
         rho = xp.clip(2.0 * xp.abs(b_k) / R_k, 0.0, 1.0)
         rho2 = rho * rho
-        a0 = 1.0 - rho2 / 16.0 - (15.0 / 1024.0) * (rho2 * rho2)
+        a0_minus_1 = -rho2 / 16.0 - (15.0 / 1024.0) * (rho2 * rho2)
+        # Exact cancellation-free equivalent of alpha * (sqrt_R * a0 - delta)
+        baseline_term = alpha_f * (
+            a_k / xp.maximum(sqrt_R + delta_f, 1e-300) + sqrt_R * a0_minus_1
+        )
 
         if per_detector:
-            base = const - xp.sum(alpha_f * sqrt_R * a0, axis=(1, 2))
+            base = const - xp.sum(baseline_term, axis=(1, 2))
             g1 = xp.sum((alpha_f / sqrt_R) * b_k, axis=1)
         else:
-            base = const - xp.sum(alpha_f * sqrt_R * a0, axis=1)
+            base = const - xp.sum(baseline_term, axis=1)
             g1 = (alpha_f / sqrt_R) * b_k
 
         return base[:, None] + self.inner_product_timeseries(g1)

@@ -515,3 +515,60 @@ def test_include_norm_matches_hyperbolic_gaussian_limit():
     assert ll_wtm_norm == pytest.approx(ll_gtm_norm, abs=1e-10)
     assert ll_htm_shared == pytest.approx(ll_gtm_norm, abs=1e-3)
     assert ll_htm_pd == pytest.approx(ll_gtm_norm, abs=1e-3)
+
+
+def test_hyperbolic_gw_cancellation_free_precision():
+    """GWLikelihoods hyperbolic kernels stay accurate to <1e-10 nats at 128s-scale & large alpha*delta."""
+    from hyperwave.likelihoods import GWLikelihoods
+
+    rng = np.random.default_rng(1234)
+    n_freq, n_ifo = 27649, 2  # 128 s, 40-256 Hz scale
+    f = np.linspace(40.0, 256.0, n_freq)
+    df = float(f[1] - f[0])
+    psd = np.full((n_ifo, n_freq), 1.0, dtype=float)
+    data = rng.normal(0.0, 1.0, (n_ifo, n_freq)) + 1j * rng.normal(0.0, 1.0, (n_ifo, n_freq))
+    sig = rng.normal(0.0, 0.1, (n_ifo, n_freq)) + 1j * rng.normal(0.0, 0.1, (n_ifo, n_freq))
+
+    class _StubTemplate:
+        parameters = ["x"]
+        static_parameters = {"geocent_time": 100.0}
+
+        def make_injections_to_ifo_batch(self, theta):
+            th = np.atleast_2d(theta)
+            return th[:, 0:1, None] * sig[None, :, :]
+
+    tmpl = _StubTemplate()
+    lik_pd = GWLikelihoods(
+        data=data, f=f, ifos_list=["H1", "L1"], noise=psd, template=tmpl,
+        ddims=True, nsegs=4, shape_per_detector=True, include_norm=True, gpu=False,
+    )
+    lik_sh = GWLikelihoods(
+        data=data, f=f, ifos_list=["H1", "L1"], noise=psd, template=tmpl,
+        ddims=True, nsegs=4, shape_per_detector=False, include_norm=True, gpu=False,
+    )
+
+    # 1) Extreme prior corner alpha=30, delta=3000 (where N*alpha*delta ~ 2.5e9)
+    a_val, d_val = 30.0, 3000.0
+    th_pd = np.array([1.0] + [a_val] * 8 + [d_val] * 8)
+    ll_pd = float(lik_pd.hyperbolic_classic(th_pd))
+
+    yy = 4.0 * df * np.abs(data - sig) ** 2 / psd
+    ref_pd = float(
+        np.sum(
+            np.log(a_val / d_val)
+            - np.log(2.0 * np.pi)
+            - np.log1p(1.0 / (a_val * d_val))
+            - a_val * yy / (np.sqrt(d_val * d_val + yy) + d_val)
+        )
+    )
+    assert abs(ll_pd - ref_pd) < 1e-10
+
+    # 2) Extreme Gaussian limit alpha = delta = 1e6 (Hankel regime, zero NaN/overflow)
+    big = 1e6
+    ll_g = float(lik_pd.gaussian(np.array([1.0])))
+    ll_pd_big = float(lik_pd.hyperbolic_classic(np.array([1.0] + [big] * 16)))
+    ll_sh_big = float(lik_sh.hyperbolic_classic(np.array([1.0] + [big] * 8)))
+    assert np.isfinite(ll_pd_big) and np.isfinite(ll_sh_big)
+    assert abs(ll_pd_big - ll_g) < 1e-4
+    assert abs(ll_sh_big - ll_g) < 1e-4
+

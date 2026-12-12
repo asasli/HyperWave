@@ -59,7 +59,9 @@ including all exact prior normalizations:
 
 Because Gaussian and hyperbolic weights are evaluated on the **exact same
 samples** with the identical whitened-bin Gaussian normalization
-$-N_{\mathrm{kept}} \ln(2\pi)$, the Bayes factor
+$-N_{\mathrm{kept}} \ln(2\pi)$ (when `weight_backend="gw_likelihood"`, Stage 5
+automatically detects `GWLikelihoods(include_norm=True)` so the constant is
+never double-counted), the Bayes factor
 $\ln B_{\mathrm{hyp/gauss}} = \ln \hat{Z}_{\mathrm{hyp}} - \ln \hat{Z}_{\mathrm{gauss}}$
 cancels $\ln \hat{Z}_t$ identically and includes a paired delta-method standard
 error.

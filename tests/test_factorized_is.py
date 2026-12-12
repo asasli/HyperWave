@@ -821,3 +821,104 @@ def test_shape_proposal_log_space_and_disjoint_default():
     lnz_ref = float(logsumexp(ll_grid + np.log(W.ravel())) - np.log((30.0 - 1e-4) * (3000.0 - 1e-4)))
     assert abs(lnz_is - lnz_ref) < 0.15
 
+
+@pytest.mark.skipif(not (_HAS_TORCH and _HAS_LAL), reason="torch and lalsuite required")
+def test_stage5_gw_likelihood_respects_include_norm():
+    """Stage 5 with weight_backend='gw_likelihood' must never double-count include_norm=True."""
+    from hyperwave.detectors.lvk import GW, DetectorNoise
+    from hyperwave.likelihoods import GWLikelihoods
+
+    duration = 4.0
+    sr = 1024.0
+    f_min, f_max = 30.0, 256.0
+    trigger_time = 1126259462.4
+    noise = DetectorNoise(
+        detectors=["H1", "L1"],
+        duration=duration,
+        sampling_rate=sr,
+        trigger_time=trigger_time,
+        minimum_frequency=f_min,
+        maximum_frequency=f_max,
+    )
+    noise.generate_noise(real_noise=False, seed=17)
+    params = [
+        "chirp_mass", "mass_ratio", "chi_1", "chi_2", "luminosity_distance",
+        "cos_theta_jn", "ra", "dec", "psi", "geocent_time", "phase",
+    ]
+    truth = [28.0, 0.85, 0.05, -0.05, 500.0, 0.6, 1.5, -0.3, 0.8, trigger_time, 1.2]
+    gw = GW(noise=noise, approximant="IMRPhenomD", reference_frequency=30.0, parameters=params)
+    gw._inject_into_data(truth)
+
+    freqs = gw.frequency_array()
+    data = np.asarray([gw.detector_data_fd(i) for i in range(gw.Nifo)])
+    psd = np.asarray([gw.detector_asd_masked(i)[1] ** 2 for i in range(gw.Nifo)])
+    common_kw = dict(
+        data=data, f=freqs, ifos_list=gw.ifos_list, noise=psd,
+        template=gw, ddims=True, nsegs=4, shape_per_detector=True,
+    )
+    like_raw = GWLikelihoods(include_norm=False, **common_kw)
+    like_norm = GWLikelihoods(include_norm=True, **common_kw)
+
+    cfg = FactorizedISConfig(
+        include_tides=False,
+        mass_prior="chirp_q_uniform",
+        mc_halfwidth=0.5,
+        q_range=(0.5, 1.0),
+        chi_max=0.2,
+        distance_range=(100.0, 1200.0),
+        t_halfwidth=0.02,
+        min_snr=0.0,
+        fixed_sky=(float((truth[6] - 0.0) % (2.0 * np.pi)), float(np.sin(truth[7]))),
+        approximant="IMRPhenomD",
+        f_min=f_min,
+        f_max=f_max,
+        f_ref=30.0,
+        nsegs=4,
+        shape_per_detector=True,
+        n_bins=128,
+        atoms=64,
+        pool_first=128,
+        pool_size=64,
+        pool_rounds=2,
+        rejuvenate_moves=4,
+        groups=2,
+        master=256,
+        cells_per_atom=32,
+        n_tc=41,
+        weight_backend="gw_likelihood",
+        device="cpu",
+        seed=31,
+    )
+    ev_raw = FactorizedEvent.from_gw_likelihood(
+        like_raw, chirp_mass_ref=28.0, trigger_time=trigger_time, config=cfg, compress=True
+    )
+    ev_norm = FactorizedEvent.from_gw_likelihood(
+        like_norm, chirp_mass_ref=28.0, trigger_time=trigger_time, config=cfg, compress=True
+    )
+    res_raw = FactorizedImportanceSampler(ev_raw, cfg, gw_likelihood=like_raw).run(seed=31)
+    res_norm = FactorizedImportanceSampler(ev_norm, cfg, gw_likelihood=like_norm).run(seed=31)
+
+    expected_c = -data.size * float(np.log(2.0 * np.pi))
+    assert res_raw.gaussian_norm_const == pytest.approx(expected_c, rel=1e-12)
+    assert res_norm.gaussian_norm_const == pytest.approx(expected_c, rel=1e-12)
+    np.testing.assert_allclose(
+        res_norm.log_weights["gaussian"], res_raw.log_weights["gaussian"], atol=1e-10
+    )
+    np.testing.assert_allclose(
+        res_norm.log_weights["hyperbolic"], res_raw.log_weights["hyperbolic"], atol=1e-10
+    )
+    assert res_norm.log_evidence["gaussian"] == pytest.approx(
+        res_raw.log_evidence["gaussian"], abs=1e-10
+    )
+    assert res_norm.log_bayes_factor_hyp_gauss == pytest.approx(
+        res_raw.log_bayes_factor_hyp_gauss, abs=1e-10
+    )
+    # log_evidence_gw matches each GWLikelihoods instance's own convention
+    assert res_norm.log_evidence_gw["gaussian"] == pytest.approx(
+        res_norm.log_evidence["gaussian"], abs=1e-10
+    )
+    assert res_raw.log_evidence_gw["gaussian"] == pytest.approx(
+        res_raw.log_evidence["gaussian"] - expected_c, abs=1e-10
+    )
+
+

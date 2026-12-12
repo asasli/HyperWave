@@ -494,12 +494,12 @@ class GWLikelihoods(BaseLikelihood):
             tail_seg = self._backend.asarray(self._tail_columns(theta))    # (N, nsegs, n_ifo)
             delta_seg = tail_seg if classic else alpha_seg * tail_seg
             with np.errstate(divide="ignore", invalid="ignore"):
-                log_kappa = self._backend.log_kv(self._lam_pd, alpha_seg * delta_seg)
+                log_kve = self._backend.log_kve(self._lam_pd, alpha_seg * delta_seg)
                 const_seg = (
                     self._lam_pd * xp.log(alpha_seg / delta_seg)
                     + self._C0_pd
                     - xp.log(2.0 * alpha_seg)
-                    - log_kappa
+                    - log_kve
                 )
             const = xp.sum(self._Nd_dev[None, :, None] * const_seg, axis=(1, 2))
             # (N, nsegs, n_ifo) -> (N, n_ifo, n_freq)
@@ -518,12 +518,12 @@ class GWLikelihoods(BaseLikelihood):
         tail_seg = self._backend.asarray(theta[:, self._hdims : self._ndims])
         delta_seg = tail_seg if classic else alpha_seg * tail_seg
         with np.errstate(divide="ignore", invalid="ignore"):
-            log_kappa = self._backend.log_kv(self._lam, alpha_seg * delta_seg)
+            log_kve = self._backend.log_kve(self._lam, alpha_seg * delta_seg)
             const_seg = (
                 self._lam * xp.log(alpha_seg / delta_seg)
                 + self._C0
                 - xp.log(2.0 * alpha_seg)
-                - log_kappa
+                - log_kve
             )
         const = xp.sum(self._Nd_dev[None, :] * const_seg, axis=1)
         alpha_f = alpha_seg[:, self._seg_of_freq]
@@ -791,13 +791,16 @@ class GWLikelihoods(BaseLikelihood):
             delta_i = tail[:, i] if classic else alpha_i * tail[:, i]
             alpha_delta_i = alpha_i * delta_i
 
-            log_kappa = self._backend.log_kv(self._lam, alpha_delta_i)
-            term_sqrt = self.xp.sum(
-                self.xp.sqrt(delta_i[:, None, None] ** 2 + yy[:, :, si]).real, axis=-1
+            log_kve = self._backend.log_kve(self._lam, alpha_delta_i)
+            yy_seg = self.xp.maximum(self.xp.real(yy[:, :, si]), 0.0)
+            delta_b = delta_i[:, None, None]
+            term_quad = self.xp.sum(
+                yy_seg / self.xp.maximum(self.xp.sqrt(delta_b ** 2 + yy_seg) + delta_b, 1e-300),
+                axis=-1,
             )
             term_lambda = self._lam * self.xp.log(alpha_i / delta_i)
-            term_rest = self._C0 - self.xp.log(2.0 * alpha_i) - log_kappa
-            ll = ll + self._Nd[i] * (term_lambda + term_rest)[:, None] - alpha_i[:, None] * term_sqrt
+            term_rest = self._C0 - self.xp.log(2.0 * alpha_i) - log_kve
+            ll = ll + self._Nd[i] * (term_lambda + term_rest)[:, None] - alpha_i[:, None] * term_quad
         return ll
 
     def whittle_calmarg(self, theta):
@@ -1111,16 +1114,18 @@ class GWLikelihoods(BaseLikelihood):
             delta_i = tail[:, i, :] if classic else alpha_i * tail[:, i, :]
             alpha_delta_i = alpha_i * delta_i              # (N, n_ifo)
 
-            log_kappa = self._backend.log_kv(self._lam_pd, alpha_delta_i)  # (N, n_ifo)
+            log_kve = self._backend.log_kve(self._lam_pd, alpha_delta_i)  # (N, n_ifo)
             # yy_pd[:, :, si] is (N, n_ifo, len(si)); broadcast δ_i (N, n_ifo, 1).
-            term_sqrt = self.xp.sum(
-                self.xp.sqrt(delta_i[:, :, None] ** 2 + self.yy_pd[:, :, si]).real,
+            yy_seg = self.xp.maximum(self.xp.real(self.yy_pd[:, :, si]), 0.0)
+            delta_b = delta_i[:, :, None]
+            term_quad = self.xp.sum(
+                yy_seg / self.xp.maximum(self.xp.sqrt(delta_b ** 2 + yy_seg) + delta_b, 1e-300),
                 axis=-1,
             )                                              # (N, n_ifo)
             term_lambda = self._lam_pd * self.xp.log(alpha_i / delta_i)        # (N, n_ifo)
-            term_rest = self._C0_pd - self.xp.log(2.0 * alpha_i) - log_kappa   # (N, n_ifo)
+            term_rest = self._C0_pd - self.xp.log(2.0 * alpha_i) - log_kve     # (N, n_ifo)
 
-            ll_seg = self._Nd[i] * (term_lambda + term_rest) - alpha_i * term_sqrt
+            ll_seg = self._Nd[i] * (term_lambda + term_rest) - alpha_i * term_quad
             likelihood[:, i] = self.xp.sum(ll_seg, axis=-1)  # sum over ifo
 
         likelihood = self.xp.nan_to_num(
@@ -1149,12 +1154,17 @@ class GWLikelihoods(BaseLikelihood):
             delta_i = alpha_i * ratio_i
             alpha_delta_i = alpha_i * delta_i
 
-            log_kappa = self._backend.log_kv(self._lam, alpha_delta_i)
-            term_sqrt = self.xp.sum(self.xp.sqrt(delta_i[:, None] ** 2 + self.yy[:, si]).real, axis=-1)
+            log_kve = self._backend.log_kve(self._lam, alpha_delta_i)
+            yy_seg = self.xp.maximum(self.xp.real(self.yy[:, si]), 0.0)
+            delta_b = delta_i[:, None]
+            term_quad = self.xp.sum(
+                yy_seg / self.xp.maximum(self.xp.sqrt(delta_b ** 2 + yy_seg) + delta_b, 1e-300),
+                axis=-1,
+            )
             term_lambda = self._lam * self.xp.log(alpha_i / delta_i)
-            term_rest = self._C0 - self.xp.log(2.0 * alpha_i) - log_kappa
+            term_rest = self._C0 - self.xp.log(2.0 * alpha_i) - log_kve
 
-            likelihood[:, i] = self._Nd[i] * (term_lambda + term_rest) - alpha_i * term_sqrt
+            likelihood[:, i] = self._Nd[i] * (term_lambda + term_rest) - alpha_i * term_quad
 
         likelihood = self.xp.nan_to_num(
             self.xp.sum(likelihood, axis=-1),
@@ -1181,12 +1191,17 @@ class GWLikelihoods(BaseLikelihood):
             delta_i = delta[:, i]
             alpha_delta_i = alpha_i * delta_i
 
-            log_kappa = self._backend.log_kv(self._lam, alpha_delta_i)
-            term_sqrt = self.xp.sum(self.xp.sqrt(delta_i[:, None] ** 2 + self.yy[:, si]).real, axis=-1)
+            log_kve = self._backend.log_kve(self._lam, alpha_delta_i)
+            yy_seg = self.xp.maximum(self.xp.real(self.yy[:, si]), 0.0)
+            delta_b = delta_i[:, None]
+            term_quad = self.xp.sum(
+                yy_seg / self.xp.maximum(self.xp.sqrt(delta_b ** 2 + yy_seg) + delta_b, 1e-300),
+                axis=-1,
+            )
             term_lambda = self._lam * self.xp.log(alpha_i / delta_i)
-            term_rest = self._C0 - self.xp.log(2.0 * alpha_i) - log_kappa
+            term_rest = self._C0 - self.xp.log(2.0 * alpha_i) - log_kve
 
-            likelihood[:, i] = self._Nd[i] * (term_lambda + term_rest) - alpha_i * term_sqrt
+            likelihood[:, i] = self._Nd[i] * (term_lambda + term_rest) - alpha_i * term_quad
 
         likelihood = self.xp.nan_to_num(
             self.xp.sum(likelihood, axis=-1),

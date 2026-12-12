@@ -80,9 +80,45 @@ class ArrayBackend:
             return cupyx_special.kve(order, values)
         return self.asarray(scipy_kve(order, self.to_numpy(values)))
 
+    def log_kve(self, order: float, values: Any) -> Any:
+        """Overflow-safe ``log(K_v(x) * exp(x))`` for ``x > 0``.
+
+        Uses the exact closed form for ``order == 1.5`` (bivariate complex-bin
+        MVH), ``log(kve(v, x))`` below the Hankel switch threshold, and a
+        3-term Hankel asymptotic series for large ``x`` so the Gaussian limit
+        ``alpha * delta -> inf`` never overflows or returns ``NaN``.
+        """
+        xp = self.xp
+        x = self.asarray(values, dtype=float)
+        lam = float(order)
+        pos = x > 0.0
+        x_safe = xp.where(pos, x, 1.0)
+        if abs(lam - 1.5) < 1e-12:
+            val = 0.5 * xp.log(np.pi / (2.0 * x_safe)) + xp.log1p(1.0 / x_safe)
+            return xp.where(pos, val, np.nan)
+        mu = 4.0 * lam * lam
+        x_thresh = max(1e6, min(1e8, 10.0 * mu))
+        small_mask = pos & (x < x_thresh)
+        large_mask = pos & (x >= x_thresh)
+        out = xp.full(x.shape, np.nan, dtype=float)
+        if bool(xp.any(small_mask)):
+            xs = xp.where(small_mask, x, 1.0)
+            out = xp.where(small_mask, xp.log(self.kve(lam, xs)), out)
+        if bool(xp.any(large_mask)):
+            xl = xp.where(large_mask, x, x_thresh)
+            z = 8.0 * xl
+            s = (
+                (mu - 1.0) / z
+                + (mu - 1.0) * (mu - 9.0) / (2.0 * z * z)
+                + (mu - 1.0) * (mu - 9.0) * (mu - 25.0) / (6.0 * z * z * z)
+            )
+            out = xp.where(large_mask, 0.5 * xp.log(np.pi / (2.0 * xl)) + xp.log1p(s), out)
+        return out
+
     def log_kv(self, order: float, values: Any) -> Any:
         """Stable ``log(K_v(x))`` using the exponentially scaled Bessel function."""
-        return self.xp.log(self.kve(order, values)) - values
+        x = self.asarray(values, dtype=float)
+        return self.log_kve(order, x) - x
 
 
 def get_array_backend(gpu: bool = False) -> ArrayBackend:

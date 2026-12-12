@@ -3125,7 +3125,9 @@ class FactorizedImportanceSampler:
             ess[kind] = e_val
             efficiency[kind] = eff_val
             if kind == "gaussian":
-                log_evidence_gw[kind] = lz - float(res_s5["gaussian_norm_const"])
+                log_evidence_gw[kind] = lz - float(
+                    res_s5.get("gaussian_norm_added", res_s5["gaussian_norm_const"])
+                )
             else:
                 log_evidence_gw[kind] = lz
 
@@ -3306,6 +3308,10 @@ class FactorizedImportanceSampler:
         four_df = 4.0 * float(like.df)
         n_kept_gw = int(data_np.shape[0] * data_np.shape[1])
         gauss_norm_const = -n_kept_gw * float(np.log(2.0 * np.pi))
+        already_normed = bool(
+            getattr(like, "_include_norm", getattr(like, "include_norm", False))
+        )
+        gauss_norm_added = 0.0 if already_normed else gauss_norm_const
 
         overlaps = np.empty(atoms, dtype=np.complex128)
         snr2_gw = np.empty(atoms, dtype=float)
@@ -3356,7 +3362,7 @@ class FactorizedImportanceSampler:
             ll_gauss_gw[rows] = np.atleast_1d(like.gaussian(theta_wf[rows]))
 
         base = np.where(np.isfinite(prior), prior, 0.0) + log_phase_term - log_q_unnorm - log_q_phi
-        lw_gauss = np.where(valid, ll_gauss_gw + gauss_norm_const + base, -np.inf)
+        lw_gauss = np.where(valid, ll_gauss_gw + gauss_norm_added + base, -np.inf)
 
         log_weights: dict[str, np.ndarray] = {}
         if "gaussian" in cfg.kinds:
@@ -3412,6 +3418,7 @@ class FactorizedImportanceSampler:
             "shapes": shapes,
             "log_shape_prior": log_shape_prior,
             "gaussian_norm_const": gauss_norm_const,
+            "gaussian_norm_added": gauss_norm_added,
             "in_prior": float(np.mean(np.isfinite(prior))),
             "selected": float(np.mean(keep)),
             "gw_samples": theta_wf,
