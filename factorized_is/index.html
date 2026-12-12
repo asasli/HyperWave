@@ -623,7 +623,9 @@ data.</p>
 </ul>
 <p>Because Gaussian and hyperbolic weights are evaluated on the <strong>exact same
 samples</strong> with the identical whitened-bin Gaussian normalization
-<span class="arithmatex">\(-N_{\mathrm{kept}} \ln(2\pi)\)</span>, the Bayes factor
+<span class="arithmatex">\(-N_{\mathrm{kept}} \ln(2\pi)\)</span> (when <code>weight_backend="gw_likelihood"</code>, Stage 5
+automatically detects <code>GWLikelihoods(include_norm=True)</code> so the constant is
+never double-counted), the Bayes factor
 <span class="arithmatex">\(\ln B_{\mathrm{hyp/gauss}} = \ln \hat{Z}_{\mathrm{hyp}} - \ln \hat{Z}_{\mathrm{gauss}}\)</span>
 cancels <span class="arithmatex">\(\ln \hat{Z}_t\)</span> identically and includes a paired delta-method standard
 error.</p>
